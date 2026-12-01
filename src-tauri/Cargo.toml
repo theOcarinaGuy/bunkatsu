@@ -1,6 +1,6 @@
 [package]
 name = "bunkatsu"
-version = "0.1.0"
+version = "0.1.1"
 description = "Split big Switch files (NSP, XCI, NSZ…) into FAT32-sized parts"
 authors = ["TheOcarinaGuy"]
 license = "MIT"

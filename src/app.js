@@ -201,6 +201,7 @@ function update() {
   $("destWarns").innerHTML = (p.warns || []).map(([k, m]) =>
     `<p class="warn ${k}">${icon(k === "bad" ? "alert" : "alert")}<span>${esc(m)}</span></p>`).join("");
   $("go").disabled = !!p.block || state.running;
+  $("clear").hidden = (!state.file && !state.dest) || state.running;
   $("why").textContent = p.block || "Ready when you are.";
   if (state.file?.needs_split) {
     $("plan").hidden = false;
@@ -340,6 +341,19 @@ $("again").addEventListener("click", () => {
   $("srcCard").hidden = true; $("drop").hidden = false; $("srcNote").hidden = true;
   resetResult(); update();
 });
+function clearAll() {
+  if (state.running) return;
+  state.file = null;
+  state.dest = null;
+  store.set("dest", "");
+  $("srcCard").hidden = true; $("drop").hidden = false; $("srcNote").hidden = true;
+  resetDestCard();
+  resetResult();
+  renderDrives();
+  update();
+}
+$("clear").addEventListener("click", clearAll);
+$("clearAll").addEventListener("click", clearAll);
 $("copySha").addEventListener("click", async () => {
   try { await navigator.clipboard.writeText($("rSha").textContent); toast("Copied"); } catch (e) { toast("Couldn't copy", true); }
 });
