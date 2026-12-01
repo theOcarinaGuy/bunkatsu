@@ -44,6 +44,10 @@
       </div>
       <button class="btn press small" id="changeFile"><svg class="ic"><use href="#i-folderopen"/></svg><span>Change</span></button>
     </div>
+    <div class="gameid" id="gameId" hidden>
+      <span class="gicon" id="gIconBox"><img id="gIcon" alt=""><svg class="ic gfallback" aria-hidden="true"><use href="#i-package"/></svg></span>
+      <div class="gmeta"><b id="gName"></b><span class="facts-inline" id="gFacts"></span></div>
+    </div>
     <p class="note" id="srcNote" hidden></p>
   </section>
 
@@ -76,6 +80,21 @@
     <div class="plan" id="plan" hidden>
       <p class="planline">Creates <code class="code" id="planPath"></code></p>
       <div class="parts" id="parts" aria-hidden="true"></div>
+    </div>
+
+    <div class="coverbox" id="coverBox" hidden>
+      <label class="toggle" id="coverRow">
+        <input type="checkbox" id="addCover" checked>
+        <span class="knob" aria-hidden="true"></span>
+        <span class="tlabel"><b id="coverTitle">Add its cover to nx2-flow</b><span id="coverText"></span></span>
+      </label>
+      <div class="artpick" id="artPick" role="radiogroup" aria-label="Which cover"></div>
+      <label class="toggle small" id="wrapRow" hidden>
+        <input type="checkbox" id="addWrap" checked>
+        <span class="knob" aria-hidden="true"></span>
+        <span class="tlabel"><b>Also save the full box wrap</b><span id="wrapText">Back, spine and front, from ScreenScraper. nx2-flow shows it instead of the front.</span></span>
+      </label>
+      <p class="artnote" id="artNote"></p>
     </div>
 
     <label class="toggle">
@@ -126,7 +145,42 @@
     <label class="swl"><input type="radio" name="theme" value="katsuo"><span class="sw sw-katsuo"></span><span class="swn">Katsuo</span></label>
     <label class="swl"><input type="radio" name="theme" value="shoyu"><span class="sw sw-shoyu"></span><span class="swn">Shoyu</span></label>
   </fieldset>
-  <p class="fine">Bunkatsu 0.1.1 · MIT licence · by TheOcarinaGuy</p>
+  <section class="setgroup">
+    <h3>Game list</h3>
+    <p class="setline" id="listLine">Not downloaded yet. It's fetched the first time you choose a game.</p>
+    <button class="btn press small" id="refreshList"><svg class="ic"><use href="#i-refresh"/></svg><span>Update now</span></button>
+    <p class="fine">Names and icons come from titledb, the open game list Tinfoil uses (about 86&nbsp;MB, downloaded once and kept as a small index; refreshed every 30 days).</p>
+  </section>
+  <section class="setgroup">
+    <h3>Box art</h3>
+    <p class="setline">Optional. Each source needs your own free key, which stays on this computer.</p>
+
+    <details class="artsrc" data-src="igdb">
+      <summary><b>IGDB</b><span class="sstate" id="st-igdb"></span></summary>
+      <p class="help">Official box covers, including new Switch 2 games. Create a free app in the Twitch developer console (any name, OAuth redirect <code>http://localhost</code>, category <i>Application Integration</i>), then copy its Client ID and a new Client Secret.
+        <button class="linkbtn" data-url="https://dev.twitch.tv/console/apps">Open the Twitch console</button></p>
+      <label class="fld"><span>Client ID</span><input id="igdb_client_id" autocomplete="off" spellcheck="false"></label>
+      <label class="fld"><span>Client Secret</span><input id="igdb_client_secret" type="password" autocomplete="off"></label>
+    </details>
+
+    <details class="artsrc" data-src="sgdb">
+      <summary><b>SteamGridDB</b><span class="sstate" id="st-sgdb"></span></summary>
+      <p class="help">Fan-made covers in box shape (600×900). Sign in, then Preferences → API → Generate API key.
+        <button class="linkbtn" data-url="https://www.steamgriddb.com/profile/preferences/api">Open SteamGridDB</button></p>
+      <label class="fld"><span>API key</span><input id="sgdb_key" type="password" autocomplete="off"></label>
+    </details>
+
+    <details class="artsrc" data-src="screenscraper">
+      <summary><b>ScreenScraper</b><span class="sstate" id="st-screenscraper"></span></summary>
+      <p class="help">Box fronts and full box wraps. Needs your login <b>and</b> a developer ID for Bunkatsu, which you request on the ScreenScraper forum; searches are refused without one.
+        <button class="linkbtn" data-url="https://www.screenscraper.fr/forumsujets.php?frub=12&numpage=0">Open the forum</button></p>
+      <label class="fld"><span>Username</span><input id="ss_user" autocomplete="off" spellcheck="false"></label>
+      <label class="fld"><span>Password</span><input id="ss_password" type="password" autocomplete="off"></label>
+      <label class="fld"><span>Developer ID</span><input id="ss_devid" autocomplete="off" spellcheck="false"></label>
+      <label class="fld"><span>Developer password</span><input id="ss_devpassword" type="password" autocomplete="off"></label>
+    </details>
+  </section>
+  <p class="fine">Bunkatsu 0.2.0 · MIT licence · by TheOcarinaGuy</p>
 </dialog>
 
 <script src="app.js"></script>

@@ -1,12 +1,16 @@
 mod archive;
+mod artwork;
+mod covers;
 mod drives;
+mod game;
 mod splitter;
+mod titledb;
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 #[derive(Default)]
 struct Job(Mutex<Option<Arc<AtomicBool>>>);
@@ -111,7 +115,286 @@ fn cancel_split(job: State<Job>) {
     }
 }
 
-use tauri::Manager;
+
+/* ---------- which game is this: title id, name, icon (titledb) ---------- */
+
+#[derive(Default)]
+struct TitleDb {
+    index: Mutex<Option<Arc<titledb::Index>>>,
+    /// held while the list downloads, so two lookups don't fetch it twice
+    refreshing: Mutex<()>,
+}
+
+#[derive(serde::Serialize)]
+struct GameInfo {
+    title: Option<game::TitleId>,
+    name: Option<String>,
+    publisher: Option<String>,
+    icon_url: Option<String>,
+    /// the icon as a data: URL, ready for an <img>
+    icon: Option<String>,
+    /// why the name or icon is missing, when it's worth saying
+    note: Option<String>,
+}
+
+#[derive(Clone, serde::Serialize)]
+struct ListInfo {
+    updated: Option<u64>,
+    count: usize,
+}
+
+fn cache_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    app.path().app_cache_dir().map_err(|e| e.to_string())
+}
+
+fn list_info(idx: Option<&titledb::Index>) -> ListInfo {
+    ListInfo { updated: idx.map(|i| i.updated), count: idx.map_or(0, |i| i.games.len()) }
+}
+
+fn download_list(app: &AppHandle) -> Result<Arc<titledb::Index>, String> {
+    let state = app.state::<TitleDb>();
+    let _guard = state.refreshing.lock().unwrap();
+    let mut last = Instant::now() - Duration::from_secs(1);
+    let idx = Arc::new(titledb::refresh(&cache_dir(app)?, |done, total| {
+        if last.elapsed() >= Duration::from_millis(120) {
+            last = Instant::now();
+            let _ = app.emit("titledb://progress", (done, total));
+        }
+    })?);
+    *state.index.lock().unwrap() = Some(idx.clone());
+    let _ = app.emit("titledb://ready", list_info(Some(&idx)));
+    Ok(idx)
+}
+
+/// The list in memory, else on disk, else downloaded now (once). A stale list is used
+/// as it is and refreshed in the background.
+fn ensure_list(app: &AppHandle) -> Result<Arc<titledb::Index>, String> {
+    let state = app.state::<TitleDb>();
+    if let Some(i) = state.index.lock().unwrap().clone() {
+        return Ok(i);
+    }
+    if let Some(i) = titledb::load(&cache_dir(app)?) {
+        let i = Arc::new(i);
+        *state.index.lock().unwrap() = Some(i.clone());
+        if i.is_stale() {
+            let app = app.clone();
+            std::thread::spawn(move || {
+                let _ = download_list(&app);
+            });
+        }
+        return Ok(i);
+    }
+    // another lookup may have downloaded it while we waited for the lock
+    let _wait = state.refreshing.lock().unwrap();
+    drop(_wait);
+    if let Some(i) = state.index.lock().unwrap().clone() {
+        return Ok(i);
+    }
+    download_list(app)
+}
+
+fn data_url(bytes: &[u8]) -> String {
+    use base64::Engine;
+    let mime = if titledb::image_ext(bytes) == "png" { "image/png" } else { "image/jpeg" };
+    format!("data:{mime};base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes))
+}
+
+#[tauri::command]
+async fn identify_game(app: AppHandle, path: PathBuf) -> Result<GameInfo, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut info = GameInfo { title: game::identify(&path), name: None, publisher: None, icon_url: None, icon: None, note: None };
+        let Some(t) = info.title.clone() else {
+            info.note = Some("No title ID in the file name or the file, so the game can't be looked up.".into());
+            return info;
+        };
+        let idx = match ensure_list(&app) {
+            Ok(i) => i,
+            Err(e) => {
+                info.note = Some(e);
+                return info;
+            }
+        };
+        match idx.get(&t.base) {
+            None => info.note = Some("This game isn't in the game list yet.".into()),
+            Some(g) => {
+                info.name = Some(g.name.clone());
+                info.publisher = g.publisher.clone();
+                info.icon_url = g.icon.clone();
+                if let Some(url) = &g.icon {
+                    match titledb::icon_bytes(&cache_dir(&app).unwrap_or_default(), url) {
+                        Ok(b) => info.icon = Some(data_url(&b)),
+                        Err(e) => info.note = Some(e),
+                    }
+                }
+            }
+        }
+        info
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn titledb_info(app: AppHandle) -> ListInfo {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<TitleDb>();
+        if let Some(i) = state.index.lock().unwrap().as_deref() {
+            return list_info(Some(i));
+        }
+        let loaded = cache_dir(&app).ok().and_then(|c| titledb::load(&c));
+        let info = list_info(loaded.as_ref());
+        if let Some(i) = loaded {
+            *state.index.lock().unwrap() = Some(Arc::new(i));
+        }
+        info
+    })
+    .await
+    .unwrap_or(ListInfo { updated: None, count: 0 })
+}
+
+#[tauri::command]
+async fn refresh_titledb(app: AppHandle) -> Result<ListInfo, String> {
+    tauri::async_runtime::spawn_blocking(move || download_list(&app).map(|i| list_info(Some(&i))))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/* ---------- nx2-flow covers ---------- */
+
+#[derive(serde::Serialize)]
+struct CoverTarget {
+    /// the card's nx2-flow folder, when the destination is on such a card
+    nx2flow: Option<PathBuf>,
+    /// a cover that's already there for this game
+    existing: Option<PathBuf>,
+}
+
+#[tauri::command]
+fn cover_target(dest: PathBuf, title_id: Option<String>) -> CoverTarget {
+    let nx2flow = covers::nx2flow_dir(&dest);
+    let existing = match (&nx2flow, &title_id) {
+        (Some(n), Some(t)) => covers::existing(n, t),
+        _ => None,
+    };
+    CoverTarget { nx2flow, existing }
+}
+
+#[tauri::command]
+async fn save_cover(app: AppHandle, dest: PathBuf, title_id: String, url: String, kind: String) -> Result<PathBuf, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let n = covers::nx2flow_dir(&dest).ok_or("There's no nx2-flow folder on that drive.")?;
+        let bytes = artwork::fetch(&cache_dir(&app)?, &url)?;
+        let ext = artwork::ext(&bytes);
+        if kind == "wrap" { covers::save_wrap(&n, &title_id, &bytes, ext) } else { covers::save_front(&n, &title_id, &bytes, ext) }
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/* ---------- box art sources (IGDB, SteamGridDB, ScreenScraper) ---------- */
+
+fn config_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    app.path().app_config_dir().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn art_settings(app: AppHandle) -> Result<artwork::Public, String> {
+    Ok(artwork::public(&artwork::load(&config_dir(&app)?)))
+}
+
+/// Fields left out (null) are kept; an empty string clears one.
+#[derive(serde::Deserialize)]
+struct ArtPatch {
+    igdb_client_id: Option<String>,
+    igdb_client_secret: Option<String>,
+    sgdb_key: Option<String>,
+    ss_user: Option<String>,
+    ss_password: Option<String>,
+    ss_devid: Option<String>,
+    ss_devpassword: Option<String>,
+}
+
+#[tauri::command]
+fn save_art_settings(app: AppHandle, patch: ArtPatch) -> Result<artwork::Public, String> {
+    let dir = config_dir(&app)?;
+    let mut s = artwork::load(&dir);
+    let set = |field: &mut String, v: Option<String>| {
+        if let Some(v) = v {
+            *field = v.trim().to_string();
+        }
+    };
+    let igdb_before = (s.igdb_client_id.clone(), s.igdb_client_secret.clone());
+    set(&mut s.igdb_client_id, patch.igdb_client_id);
+    set(&mut s.igdb_client_secret, patch.igdb_client_secret);
+    set(&mut s.sgdb_key, patch.sgdb_key);
+    set(&mut s.ss_user, patch.ss_user);
+    set(&mut s.ss_password, patch.ss_password);
+    set(&mut s.ss_devid, patch.ss_devid);
+    set(&mut s.ss_devpassword, patch.ss_devpassword);
+    if igdb_before != (s.igdb_client_id.clone(), s.igdb_client_secret.clone()) {
+        s.igdb_token.clear();
+    }
+    artwork::save(&dir, &s)?;
+    Ok(artwork::public(&s))
+}
+
+#[tauri::command]
+async fn test_art(app: AppHandle, source: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || artwork::test(&config_dir(&app)?, &source))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[derive(serde::Serialize)]
+struct ArtChoice {
+    #[serde(flatten)]
+    c: artwork::Candidate,
+    /// the thumbnail as a data: URL (the page may only show pictures it was handed)
+    preview: Option<String>,
+}
+
+#[derive(serde::Serialize)]
+struct ArtResults {
+    choices: Vec<ArtChoice>,
+    problems: Vec<String>,
+    any_source: bool,
+}
+
+#[tauri::command]
+async fn find_art(app: AppHandle, name: String) -> Result<ArtResults, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let config = config_dir(&app)?;
+        let cache = cache_dir(&app)?;
+        let s = artwork::load(&config);
+        let any_source = s.igdb_ready() || s.sgdb_ready() || s.ss_ready();
+        if !any_source {
+            return Ok(ArtResults { choices: vec![], problems: vec![], any_source });
+        }
+        let found = artwork::find(&config, &name);
+        // fetch the thumbnails side by side
+        let previews: Vec<Option<String>> = std::thread::scope(|sc| {
+            let hs: Vec<_> = found
+                .candidates
+                .iter()
+                .map(|c| {
+                    let cache = &cache;
+                    sc.spawn(move || artwork::fetch(cache, &c.thumb).ok().map(|b| data_url(&b)))
+                })
+                .collect();
+            hs.into_iter().map(|h| h.join().ok().flatten()).collect()
+        });
+        let choices = found
+            .candidates
+            .into_iter()
+            .zip(previews)
+            .filter(|(_, p)| p.is_some()) // a picture we can't show, we don't offer
+            .map(|(c, preview)| ArtChoice { c, preview })
+            .collect();
+        Ok(ArtResults { choices, problems: found.problems, any_source })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -119,7 +402,12 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .manage(Job::default())
-        .invoke_handler(tauri::generate_handler![inspect_file, list_drives, dest_info, start_split, cancel_split])
+        .manage(TitleDb::default())
+        .invoke_handler(tauri::generate_handler![
+            inspect_file, list_drives, dest_info, start_split, cancel_split,
+            identify_game, titledb_info, refresh_titledb, cover_target, save_cover,
+            art_settings, save_art_settings, test_art, find_art
+        ])
         .run(tauri::generate_context!())
         .expect("error while running Bunkatsu");
 }

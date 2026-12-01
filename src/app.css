@@ -125,3 +125,65 @@ body{overflow-x:hidden}
 .toast{z-index:60}
 @media (max-width:560px){.picked{flex-wrap:wrap}.picked .btn{width:100%;justify-content:center}}
 @media (prefers-reduced-motion:reduce){.bar-fill,.part::before,.knob,.knob::after{transition:none}}
+
+/* the game this file is (titledb) */
+.gameid{display:flex;align-items:center;gap:.9rem;margin-top:.8rem;padding:.7rem .8rem;border:var(--bw) solid var(--edge);border-radius:12px;background:var(--card);box-shadow:3px 3px 0 var(--hard)}
+.gicon{flex:0 0 4rem;height:4rem;border-radius:12px;overflow:hidden;border:var(--bw) solid var(--edge);background:var(--bg);display:grid;place-items:center}
+.gicon img{width:100%;height:100%;object-fit:cover;display:block}
+.gicon.empty{border-style:dashed;border-color:var(--soft)}
+.gicon.empty img{display:none}
+.gmeta{min-width:0;display:flex;flex-direction:column;gap:.25rem}
+.gmeta b{font-family:"Bricolage Grotesque",system-ui;font-size:1.1rem;line-height:1.2;overflow-wrap:anywhere}
+.gmeta .code{font-size:.74rem}
+.pill.kind{background:var(--t4);color:#1b1a17}
+.pill.kind.base{background:var(--t2)}
+.gameid.loading .gmeta b{color:var(--soft);font-weight:600}
+.setgroup{margin-top:1.2rem;padding-top:1rem;border-top:2px dashed var(--soft)}
+.setgroup h3{margin:0 0 .3rem;font-size:1rem}
+.setline{margin:0 0 .7rem;font-size:.92rem}
+.warn .fix{margin-top:.6rem}
+.gicon .gfallback{display:none;width:1.8rem;height:1.8rem;color:#1b1a17}
+.gicon.plain{border-style:solid;background:var(--t4)}
+.gicon.plain .gfallback{display:block}
+.gicon.plain img{display:none}
+.toggle.info{cursor:default;opacity:1 !important}
+.toggle.info .knob{display:none}
+.toggle.info .tlabel{padding-left:.1rem;border-left:3px solid var(--t4);padding-left:.7rem}
+
+/* box art settings */
+.artsrc{margin:.6rem 0;border:var(--bw) solid var(--edge);border-radius:12px;background:var(--bg);padding:0 .9rem}
+.artsrc summary{display:flex;align-items:center;justify-content:space-between;gap:.6rem;padding:.7rem 0;cursor:pointer;list-style:none;font-family:"Bricolage Grotesque",system-ui}
+.artsrc summary::-webkit-details-marker{display:none}
+.artsrc[open] summary{border-bottom:2px dashed var(--soft);margin-bottom:.6rem}
+.sstate{font:700 .74rem/1 "Bricolage Grotesque",system-ui;padding:.25rem .55rem;border-radius:999px;border:2px solid var(--edge);background:var(--card)}
+.sstate.on{background:var(--t5);color:#1b1a17}
+.help{font-size:.86rem;color:var(--soft);margin:0 0 .7rem}
+.help code{font-family:"Martian Mono",ui-monospace,monospace;font-size:.78rem}
+.linkbtn{display:inline;padding:0;margin-left:.2rem;border:0;background:none;color:var(--ink);font:inherit;font-weight:700;text-decoration:underline;cursor:pointer}
+.fld{display:flex;flex-direction:column;gap:.25rem;margin-bottom:.6rem;font-size:.85rem;font-weight:700}
+.fld input{font:500 .9rem/1.2 "Martian Mono",ui-monospace,monospace;color:var(--ink);background:var(--card);border:2px solid var(--edge);border-radius:10px;padding:.55rem .65rem;min-width:0}
+.fld input:focus{outline:3px solid var(--ring);outline-offset:1px}
+.srow{display:flex;align-items:center;gap:.6rem;flex-wrap:wrap;margin:.2rem 0 .9rem}
+.tres{font-size:.84rem}
+.tres.bad{color:var(--soy)}
+
+/* cover chooser */
+.coverbox{margin:.2rem 0 1.1rem}
+.coverbox .toggle{margin-bottom:.7rem}
+.toggle.small{margin-top:.8rem}
+.artpick{display:flex;gap:.7rem;overflow-x:auto;padding:4px 4px 8px 0;scrollbar-width:thin}
+.artpick:empty{display:none}
+.art{position:relative;flex:0 0 auto;width:6.4rem;display:flex;flex-direction:column;gap:.3rem;padding:0;border:0;background:none;color:var(--ink);font:inherit;cursor:pointer;text-align:left}
+.art input{position:absolute;opacity:0;pointer-events:none}
+.art .pic{display:block;width:6.4rem;height:9rem;border-radius:10px;overflow:hidden;border:var(--bw) solid var(--edge);box-shadow:3px 3px 0 var(--hard);background:var(--bg)}
+.art .pic img{width:100%;height:100%;object-fit:cover;display:block}
+.art.square .pic{height:6.4rem}
+.art .src{font:700 .72rem/1.2 "Bricolage Grotesque",system-ui;color:var(--soft)}
+.art:has(input:checked) .pic{outline:4px solid var(--accent);outline-offset:2px}
+.art:has(input:checked) .src{color:var(--ink)}
+.art:has(input:focus-visible) .pic{outline:3px solid var(--ring);outline-offset:3px}
+.art.ghost .pic{border-style:dashed;border-color:var(--soft);box-shadow:none}
+.coverbox.off .artpick,.coverbox.off #wrapRow{opacity:.45;pointer-events:none}
+.artnote{margin:.3rem 0 0;font-size:.84rem;color:var(--soft)}
+.artnote:empty{display:none}
+.gicon.tall{height:5.6rem}

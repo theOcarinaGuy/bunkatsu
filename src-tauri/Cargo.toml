@@ -1,6 +1,6 @@
 [package]
 name = "bunkatsu"
-version = "0.1.1"
+version = "0.2.0"
 description = "Split big Switch files (NSP, XCI, NSZ…) into FAT32-sized parts"
 authors = ["TheOcarinaGuy"]
 license = "MIT"
@@ -22,6 +22,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
 sysinfo = { version = "0.33", default-features = false, features = ["disk"] }
+ureq = { version = "2", features = ["json"] }
+base64 = "0.22"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

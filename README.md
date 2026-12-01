@@ -22,6 +22,25 @@ Runs on Windows, macOS and Linux.
 - **Verified.** It hashes the file with SHA-256 while it writes, then reads every part back from the
   card and compares. On Linux it drops the parts from the cache first, so the check reads the card
   itself and not memory.
+- **Knows the game.** It reads the title ID from the file name or from inside the NSP, and shows the
+  game's real name, icon and whether it's the base game, an update or DLC. Names and icons come from
+  [titledb](https://github.com/blawar/titledb), the open game list Tinfoil uses. It is downloaded once
+  (about 86 MB) and kept as a small index.
+- **Covers for nx2-flow.** When the card has [nx2-flow](https://github.com/Olmectron/nx2-flow) on it,
+  Bunkatsu can save the game's icon as `/nx2-flow/covers/<title id>.jpg`, so the shelf shows it. It
+  never replaces a cover that's already there. If you picked the card's root, it offers to save the
+  parts in `nx2-flow/games`, the only place nx2-flow looks. nx2-flow reads the split folder as one
+  game, and it doesn't need the archive bit.
+- **Real box art (optional).** Add your own free key for any of these in *Settings → Box art*, and
+  step 3 shows covers from each to choose from, with the eShop icon as the fallback:
+  - **IGDB**: official covers. Create an app in the [Twitch developer console](https://dev.twitch.tv/console/apps)
+    and copy its Client ID and Secret.
+  - **SteamGridDB**: fan-made 600×900 covers. Get an API key from your
+    [SteamGridDB preferences](https://www.steamgriddb.com/profile/preferences/api).
+  - **ScreenScraper**: box fronts **and full box wraps** (saved to `covers/full/`). This needs your login
+    and a developer ID, which you request on the ScreenScraper forum.
+
+  Keys are saved only in Bunkatsu's own settings file on your computer, readable by your user alone.
 - **Safe.** It never overwrites anything, checks free space first, and removes a half-written
   folder if you cancel or something fails.
 

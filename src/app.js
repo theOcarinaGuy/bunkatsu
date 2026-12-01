@@ -78,9 +78,175 @@ async function setFile(path) {
     }
     resetResult();
     update();
+    identifyGame(info.path);
   } catch (e) {
     toast(String(e), true);
   }
+}
+
+/* ---------- which game it is (titledb) ---------- */
+let lookupToken = 0;
+const KIND = { base: "Base game", update: "Update", dlc: "DLC" };
+
+// "Kirby Air Riders [040077201BE50000][v1.3.3].nup" -> "Kirby Air Riders"
+function nameFromFile(file) {
+  const n = file.replace(/\.[^.]+$/, "").split(/[\[(]/)[0].replace(/[_.]+/g, " ").replace(/\s+/g, " ").trim();
+  return n.length >= 2 ? n : null;
+}
+
+async function identifyGame(path) {
+  const token = ++lookupToken;
+  state.game = null; state.gameName = null;
+  state.art = null; state.artFor = null; state.pick = null; artToken++;
+  const box = $("gameId");
+  box.hidden = false;
+  box.classList.add("loading");
+  $("gIconBox").classList.add("empty");
+  $("gIconBox").classList.remove("plain", "tall");
+  $("gIcon").removeAttribute("src");
+  $("gName").textContent = "Looking up the game…";
+  $("gFacts").textContent = "";
+  renderCover();
+  let g;
+  try { g = await invoke("identify_game", { path }); } catch (e) { g = { title: null, note: String(e) }; }
+  if (token !== lookupToken) return; // another file was chosen meanwhile
+  state.game = g;
+  box.classList.remove("loading");
+  const t = g.title;
+  if (!t) {
+    $("gName").textContent = "Unknown game";
+    $("gFacts").textContent = g.note || "";
+  } else {
+    // not in titledb (new games often aren't yet): the file name usually says what it is
+    const guess = g.name ? null : nameFromFile(state.file?.name || "");
+    state.gameName = g.name || guess || null;
+    $("gName").textContent = state.gameName || "Unknown game";
+    $("gFacts").innerHTML = `<code class="code">${esc(t.id)}</code><span class="pill kind ${t.kind}">${KIND[t.kind]}</span>` +
+      (g.publisher ? `<span>${esc(g.publisher)}</span>` : "") +
+      (!g.name ? `<span>${guess ? "name from the file; " : ""}not in the game list yet</span>` : "");
+  }
+  showGamePicture();
+  await refreshCover();
+  ensureArt();
+  refreshListLine();
+}
+
+/** Look for box art once per game, as soon as it's known, wherever the parts will go. */
+function ensureArt() {
+  const t = state.game?.title;
+  if (t && state.gameName && state.artFor !== t.base) findArt(t.base, state.gameName);
+}
+
+listen("titledb://progress", (e) => {
+  const [done, total] = e.payload;
+  if ($("gameId").classList.contains("loading"))
+    $("gName").textContent = `Getting the game list, just this once: ${size(done)}${total ? " of " + size(total) : ""}`;
+  $("listLine").textContent = `Downloading: ${size(done)}${total ? " of " + size(total) : ""}`;
+});
+listen("titledb://ready", () => refreshListLine());
+
+/* ---------- nx2-flow cover ---------- */
+const SOURCE = { eshop: "eShop icon", igdb: "IGDB", sgdb: "SteamGridDB", screenscraper: "ScreenScraper" };
+let artToken = 0;
+
+async function refreshCover() {
+  state.cover = null;
+  // asked even before the game is known: whether the card has nx2-flow matters on its own
+  const t = state.game?.title;
+  if (state.dest) {
+    try { state.cover = await invoke("cover_target", { dest: state.dest.path, titleId: t ? t.base : null }); } catch (e) {}
+  }
+  renderCover();
+}
+
+async function findArt(base, name) {
+  const token = ++artToken;
+  state.artFor = base;
+  state.art = { loading: true, choices: [], problems: [] };
+  renderCover();
+  let r;
+  try { r = await invoke("find_art", { name }); } catch (e) { r = { choices: [], problems: [String(e)], any_source: true }; }
+  if (token !== artToken) return;
+  state.art = r;
+  state.pick = null; // choose the default again
+  renderCover();
+  showGamePicture();
+}
+
+/** The game card shows the best box art found, else the eShop icon, else a plain tile. */
+function showGamePicture() {
+  const g = state.game, boxEl = $("gIconBox"), img = $("gIcon");
+  if (!g) return;
+  const art = (state.art?.choices || []).find((a) => a.kind === "front" && a.preview);
+  const src = art ? art.preview : g.icon;
+  boxEl.classList.toggle("tall", !!art);
+  boxEl.classList.remove("empty");
+  boxEl.classList.toggle("plain", !src);
+  if (src) img.src = src; else img.removeAttribute("src");
+  boxEl.title = art ? `Box art from ${SOURCE[art.source]}` : g.icon ? "eShop icon" : "";
+}
+
+function renderCover() {
+  drawCover();
+  if (!state.running) update(); // whether the card has nx2-flow changes which warnings apply
+}
+
+/** The fronts to choose from: real box art first, the eShop icon last. */
+function coverOptions() {
+  const g = state.game, opts = [];
+  for (const a of state.art?.choices || []) if (a.kind === "front") opts.push(a);
+  if (g?.icon_url) opts.push({ source: "eshop", kind: "front", url: g.icon_url, preview: g.icon, title: state.gameName || "" });
+  return opts;
+}
+
+function drawCover() {
+  const boxEl = $("coverBox"), row = $("coverRow"), c = state.cover, g = state.game;
+  if (!c?.nx2flow || !g?.title || !state.file?.needs_split) { boxEl.hidden = true; return; }
+  boxEl.hidden = false;
+  const add = $("addCover"), pick = $("artPick"), art = state.art;
+  const opts = coverOptions();
+  const wrap = (art?.choices || []).find((a) => a.kind === "wrap");
+  const info = !!c.existing || (!opts.length && !art?.loading);
+  row.classList.toggle("info", info); // a message, not a choice
+  $("wrapRow").hidden = true;
+  pick.innerHTML = "";
+  let note = "";
+  if (c.existing) {
+    add.checked = false; add.disabled = true;
+    $("coverTitle").textContent = "nx2-flow already has a cover for this game";
+    $("coverText").textContent = `${lastSegment(c.existing)} stays as it is.`;
+  } else if (!opts.length && !art?.loading) {
+    add.checked = false; add.disabled = true;
+    $("coverTitle").textContent = "No cover found for this game";
+    $("coverText").textContent = `You can add your own: put a picture on the card as /nx2-flow/covers/${g.title.base}.jpg.`;
+    note = art && !art.any_source ? "Tip: add an IGDB or SteamGridDB key in Settings to look for box art." : "";
+  } else {
+    add.disabled = state.running;
+    add.checked = store.get("cover") !== "0";
+    $("coverTitle").textContent = "Add its cover to nx2-flow";
+    if (state.pick == null || !opts.some((o) => o.url === state.pick)) state.pick = opts[0]?.url || null;
+    const chosen = opts.find((o) => o.url === state.pick);
+    $("coverText").textContent = chosen
+      ? `Saves the ${chosen.source === "eshop" ? "eShop icon" : "box art from " + SOURCE[chosen.source]} as covers/${g.title.base}.jpg on the card.`
+      : "";
+    pick.innerHTML = opts.map((o, i) => `
+      <label class="art${o.source === "eshop" ? " square" : ""}" title="${esc(o.title)}">
+        <input type="radio" name="art" value="${i}"${o.url === state.pick ? " checked" : ""}${state.running ? " disabled" : ""}>
+        <span class="pic"><img alt="" src="${esc(o.preview || "")}"></span>
+        <span class="src">${esc(SOURCE[o.source])}</span>
+      </label>`).join("") + (art?.loading ? `<span class="art ghost"><span class="pic"></span><span class="src">Looking…</span></span>` : "");
+    pick.querySelectorAll("input[name=art]").forEach((r) =>
+      r.addEventListener("change", () => { state.pick = opts[+r.value].url; drawCover(); }));
+    if (wrap) {
+      $("wrapRow").hidden = false;
+      $("addWrap").disabled = state.running;
+    }
+    if (art?.loading) note = "Looking for box art…";
+    else if (art && !art.any_source) note = "Only the eShop icon so far. Add an IGDB, SteamGridDB or ScreenScraper key in Settings for real box art.";
+  }
+  if (art?.problems?.length) note = (note ? note + " " : "") + art.problems.join(" · ");
+  $("artNote").textContent = note;
+  boxEl.classList.toggle("off", !add.checked && !add.disabled);
 }
 
 /* ---------- step 2: the destination ---------- */
@@ -102,6 +268,7 @@ async function setDest(path, quiet) {
     renderDest();
     renderDrives();
     update();
+    refreshCover();
   } catch (e) {
     if (!quiet) toast(String(e), true);
   }
@@ -184,11 +351,14 @@ function problems() {
   if (d.drive) {
     if (d.drive.free < f.size)
       return { block: "Not enough space there.", warns: [["bad", `${d.drive.label} has ${size(d.drive.free)} free and this needs ${size(f.size)}. Free some space or pick another drive.`]] };
-    if (!d.drive.fat)
+    if (!d.drive.fat && !(state.cover?.nx2flow && d.drive.fs !== "exFAT"))
       warns.push(["", d.drive.fs === "exFAT"
         ? "This drive is exFAT. exFAT takes big files as they are, so splitting is only needed for FAT32. You can still split if you want."
         : `This drive is ${d.drive.fs}, not FAT32. The archive bit can only be set on FAT32, so after you copy the folder to the SD card, set it there (Hekate: Tools → Arch bit → Fix Archive bit).`]);
   }
+  const n = state.cover?.nx2flow;
+  if (n && !normalise(d.path).startsWith(normalise(join(n, "games"))))
+    warns.push(["", "nx2-flow only looks for games in its games folder, so the parts won't show up on the shelf from here.", { label: "Save in nx2-flow/games", go: join(n, "games") }]);
   if (f.dir && normalise(f.dir) === normalise(d.path))
     return { block: "Pick a different folder.", warns: [["bad", "The parts folder would have the same name as the file, in the same place. Choose another folder, such as the SD card."]] };
   return { block: null, warns, out };
@@ -198,8 +368,10 @@ function update() {
   const p = problems();
   $("stepSrc").classList.toggle("ready", !!state.file?.needs_split);
   $("stepDest").classList.toggle("ready", !!state.dest);
-  $("destWarns").innerHTML = (p.warns || []).map(([k, m]) =>
-    `<p class="warn ${k}">${icon(k === "bad" ? "alert" : "alert")}<span>${esc(m)}</span></p>`).join("");
+  $("destWarns").innerHTML = (p.warns || []).map(([k, m, act]) =>
+    `<p class="warn ${k}">${icon("alert")}<span>${esc(m)}` +
+    (act ? `<br><button class="btn press small fix" data-go="${esc(act.go)}">${icon("folderopen")}<span>${esc(act.label)}</span></button>` : "") +
+    `</span></p>`).join("");
   $("go").disabled = !!p.block || state.running;
   $("clear").hidden = (!state.file && !state.dest) || state.running;
   $("why").textContent = p.block || "Ready when you are.";
@@ -266,6 +438,7 @@ async function go() {
 
 function setLocked(on) {
   for (const id of ["changeFile", "pickDest", "pickFile", "refreshDrives", "verify"]) $(id).disabled = on;
+  if (!on) renderCover(); else drawCover();
   document.querySelectorAll(".drive").forEach((b) => (b.disabled = on));
 }
 
@@ -297,7 +470,21 @@ function finish() {
   update();
 }
 
-function onDone(o) {
+async function onDone(o) {
+  // save the cover before showing the result, so the checklist can say how it went
+  const covers = [];
+  const g = state.game, c = state.cover;
+  const wantCover = o.verified !== false && !$("coverBox").hidden && $("addCover").checked && !$("addCover").disabled && !c?.existing;
+  if (wantCover && state.pick) {
+    $("pStage").textContent = "Adding the cover…";
+    const save = async (url, kind, what) => {
+      try { covers.push(["ok", "check", `${what} saved: ${await invoke("save_cover", { dest: state.dest.path, titleId: g.title.base, url, kind })}`]); }
+      catch (e) { covers.push(["no", "alert", `The ${what.toLowerCase()} wasn't saved: ${e}`]); }
+    };
+    await save(state.pick, "front", "Cover");
+    const wrap = (state.art?.choices || []).find((a) => a.kind === "wrap");
+    if (wrap && !$("wrapRow").hidden && $("addWrap").checked) await save(wrap.url, "wrap", "Full box wrap");
+  }
   finish();
   state.outDir = o.out_dir;
   const verifiedOk = o.verified !== false;
@@ -311,11 +498,17 @@ function onDone(o) {
   const checks = [];
   if (o.verified === true) checks.push(["ok", "check", "Every part read back and matches the original (SHA-256)."]);
   if (o.verified === null) checks.push(["no", "clock", "Read-back check was off, so the parts weren't compared with the original."]);
-  checks.push(o.archive.state === "set" ? ["ok", "check", o.archive.message] : ["no", "alert", o.archive.message]);
+  // nx2-flow reads split folders itself and doesn't use the archive bit
+  const forNx2 = !!state.cover?.nx2flow;
+  if (o.archive.state === "set") checks.push(["ok", "check", o.archive.message]);
+  else if (forNx2) checks.push(["ok", "check", "nx2-flow reads the parts as one game; it doesn't need the archive bit."]);
+  else checks.push(["no", "alert", o.archive.message]);
+  checks.push(...covers);
   $("rChecks").innerHTML = checks.map(([c, i, m]) => `<li class="${c}">${icon(i)}<span>${esc(m)}</span></li>`).join("");
   $("rSha").textContent = o.sha256;
   paintParts("verify", o.verified ? o.size : 0);
   refreshDrives(false);
+  refreshCover();
 }
 
 function resetResult() {
@@ -334,10 +527,22 @@ $("drives").addEventListener("click", (e) => {
   if (b && !state.running) setDest(state.drives[+b.dataset.i].mount);
 });
 $("go").addEventListener("click", go);
+$("destWarns").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-go]");
+  if (b && !state.running) setDest(b.dataset.go);
+});
 $("cancel").addEventListener("click", () => { $("pStage").textContent = "Stopping…"; invoke("cancel_split"); });
 $("reveal").addEventListener("click", () => state.outDir && T.opener.revealItemInDir(state.outDir).catch((e) => toast(String(e), true)));
+function forgetGame() {
+  lookupToken++;
+  state.game = null; state.cover = null; state.gameName = null;
+  state.art = null; state.artFor = null; state.pick = null; artToken++;
+  $("gameId").hidden = true;
+  renderCover();
+}
 $("again").addEventListener("click", () => {
   state.file = null;
+  forgetGame();
   $("srcCard").hidden = true; $("drop").hidden = false; $("srcNote").hidden = true;
   resetResult(); update();
 });
@@ -345,6 +550,7 @@ function clearAll() {
   if (state.running) return;
   state.file = null;
   state.dest = null;
+  forgetGame();
   store.set("dest", "");
   $("srcCard").hidden = true; $("drop").hidden = false; $("srcNote").hidden = true;
   resetDestCard();
@@ -357,6 +563,7 @@ $("clearAll").addEventListener("click", clearAll);
 $("copySha").addEventListener("click", async () => {
   try { await navigator.clipboard.writeText($("rSha").textContent); toast("Copied"); } catch (e) { toast("Couldn't copy", true); }
 });
+$("addCover").addEventListener("change", (e) => { store.set("cover", e.target.checked ? "1" : "0"); drawCover(); });
 $("verify").checked = store.get("verify") !== "0";
 $("verify").addEventListener("change", (e) => store.set("verify", e.target.checked ? "1" : "0"));
 
@@ -384,6 +591,74 @@ document.querySelectorAll("input[name=theme]").forEach((r) => {
   r.checked = r.value === theme;
   r.addEventListener("change", () => { document.documentElement.setAttribute("data-theme", r.value); store.set("theme", r.value); });
 });
+
+// settings: the game list
+async function refreshListLine() {
+  const i = await invoke("titledb_info");
+  if (i.updated) {
+    const d = new Date(i.updated * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+    $("listLine").textContent = `${i.count.toLocaleString()} games · updated ${d}`;
+  }
+}
+$("refreshList").addEventListener("click", async () => {
+  const b = $("refreshList");
+  b.disabled = true;
+  try { await invoke("refresh_titledb"); toast("Game list updated"); if (state.file) identifyGame(state.file.path); }
+  catch (e) { toast(String(e), true); }
+  b.disabled = false;
+  refreshListLine();
+});
+refreshListLine();
+
+// settings: box art sources (keys stay in the app's own settings file)
+const ART_FIELDS = {
+  igdb: [["igdb_client_id", false], ["igdb_client_secret", true]],
+  sgdb: [["sgdb_key", true]],
+  screenscraper: [["ss_user", false], ["ss_password", true], ["ss_devid", false], ["ss_devpassword", true]],
+};
+function showArtSettings(p) {
+  const on = { igdb: p.igdb, sgdb: p.sgdb, screenscraper: p.ss };
+  for (const src in ART_FIELDS) {
+    const st = $("st-" + src);
+    st.textContent = on[src] ? "Set up" : "Not set up";
+    st.classList.toggle("on", on[src]);
+    for (const [id, secret] of ART_FIELDS[src]) {
+      const el = $(id);
+      if (secret) { el.value = ""; el.placeholder = on[src] ? "saved (hidden)" : ""; }
+      else el.value = p[id] ?? el.value;
+    }
+  }
+}
+document.querySelectorAll(".artsrc").forEach((d) => {
+  const src = d.dataset.src;
+  const row = document.createElement("div");
+  row.className = "srow";
+  row.innerHTML = `<button class="btn small primary press" data-act="save">Save</button><button class="btn small press" data-act="test">Test</button>` +
+    `<button class="btn small press" data-act="forget">Forget</button><span class="tres" aria-live="polite"></span>`;
+  d.append(row);
+  const res = row.querySelector(".tres");
+  const say = (m, bad) => { res.textContent = m; res.classList.toggle("bad", !!bad); };
+  row.addEventListener("click", async (e) => {
+    const act = e.target.closest("button")?.dataset.act;
+    if (!act) return;
+    const patch = {};
+    if (act === "save") {
+      for (const [id, secret] of ART_FIELDS[src]) {
+        const v = $(id).value.trim();
+        if (!secret || v) patch[id] = v; // an empty secret box means "keep the saved one"
+      }
+    }
+    if (act === "forget") for (const [id] of ART_FIELDS[src]) patch[id] = "";
+    try {
+      if (act !== "test") { showArtSettings(await invoke("save_art_settings", { patch })); say(act === "save" ? "Saved." : "Removed."); }
+      else { say("Testing…"); say(await invoke("test_art", { source: src })); }
+      if (act !== "test") { state.artFor = null; ensureArt(); }
+    } catch (err) { say(String(err), true); }
+  });
+});
+document.querySelectorAll(".linkbtn[data-url]").forEach((b) =>
+  b.addEventListener("click", () => T.opener.openUrl(b.dataset.url).catch((e) => toast(String(e), true))));
+invoke("art_settings").then(showArtSettings).catch(() => {});
 
 // start: restore the last destination if it's still there, then keep watching for cards
 (async () => {
