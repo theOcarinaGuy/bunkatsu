@@ -24,6 +24,8 @@ struct FileInfo {
     parts: u32,
     part_size: u64,
     needs_split: bool,
+    /// a folder of parts that's already split
+    already_split: bool,
 }
 
 #[derive(serde::Serialize)]
@@ -44,7 +46,26 @@ struct Progress {
 fn inspect_file(path: PathBuf) -> Result<FileInfo, String> {
     let meta = std::fs::metadata(&path).map_err(|e| format!("Can't open that file: {e}"))?;
     if meta.is_dir() {
-        return Err("That's a folder. Drop a single file, like a .nsp or .xci.".into());
+        if !game::is_split_folder(&path) {
+            return Err("That's a folder. Choose a single file, like a .nsp or .xci, or a folder that's already split (parts 00, 01…).".into());
+        }
+        // already split: count the parts and their size, nothing to split
+        let mut parts = 0u32;
+        let mut size = 0u64;
+        while let Ok(m) = std::fs::metadata(path.join(format!("{parts:02}"))) {
+            parts += 1;
+            size += m.len();
+        }
+        return Ok(FileInfo {
+            name: path.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default(),
+            dir: path.parent().map(|p| p.to_path_buf()),
+            parts,
+            part_size: splitter::PART_SIZE,
+            needs_split: false,
+            already_split: true,
+            size,
+            path,
+        });
     }
     let size = meta.len();
     Ok(FileInfo {
@@ -54,6 +75,7 @@ fn inspect_file(path: PathBuf) -> Result<FileInfo, String> {
         part_size: splitter::PART_SIZE,
         // FAT32's own limit is 4 GiB − 1, but anything over one part size gets split
         needs_split: size > splitter::PART_SIZE,
+        already_split: false,
         size,
         path,
     })
@@ -291,6 +313,32 @@ async fn save_cover(app: AppHandle, dest: PathBuf, title_id: String, url: String
     .map_err(|e| e.to_string())?
 }
 
+#[tauri::command]
+fn scan_card(dest: PathBuf) -> Result<Vec<covers::CardGame>, String> {
+    let n = covers::nx2flow_dir(&dest).ok_or("There's no nx2-flow folder on that drive.")?;
+    Ok(covers::scan(&n))
+}
+
+#[derive(serde::Serialize)]
+struct TitleInfo {
+    name: Option<String>,
+    icon_url: Option<String>,
+    icon: Option<String>,
+}
+
+/// Name and icon for a title ID (the card scan knows IDs, not files to open).
+#[tauri::command]
+async fn lookup_title(app: AppHandle, id: String) -> Result<TitleInfo, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let idx = ensure_list(&app)?;
+        let Some(g) = idx.get(&id) else { return Ok(TitleInfo { name: None, icon_url: None, icon: None }) };
+        let icon = g.icon.as_ref().and_then(|u| titledb::icon_bytes(&cache_dir(&app).ok()?, u).ok()).map(|b| data_url(&b));
+        Ok(TitleInfo { name: Some(g.name.clone()), icon_url: g.icon.clone(), icon })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /* ---------- box art sources (IGDB, SteamGridDB, ScreenScraper) ---------- */
 
 fn config_dir(app: &AppHandle) -> Result<PathBuf, String> {
@@ -406,7 +454,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             inspect_file, list_drives, dest_info, start_split, cancel_split,
             identify_game, titledb_info, refresh_titledb, cover_target, save_cover,
-            art_settings, save_art_settings, test_art, find_art
+            art_settings, save_art_settings, test_art, find_art, scan_card, lookup_title
         ])
         .run(tauri::generate_context!())
         .expect("error while running Bunkatsu");

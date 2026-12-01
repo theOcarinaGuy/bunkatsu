@@ -35,6 +35,7 @@
       <p><b>Drop a .nsp, .xci or .nsz here</b><span>or pick it from any folder on this computer</span></p>
       <button class="btn primary press" id="pickFile"><svg class="ic"><use href="#i-folderopen"/></svg><span>Choose file…</span></button>
     </div>
+    <p class="alt" id="altPick"><button class="linkbtn" id="pickSplit">Or choose a game that's already split</button> (a folder with parts 00, 01…), to save just its cover.</p>
 
     <div class="picked" id="srcCard" hidden>
       <span class="pico t2"><svg class="ic"><use href="#i-package"/></svg></span>
@@ -98,7 +99,7 @@
       <p class="artnote" id="artNote"></p>
     </div>
 
-    <label class="toggle">
+    <label class="toggle" id="verifyRow">
       <input type="checkbox" id="verify" checked>
       <span class="knob" aria-hidden="true"></span>
       <span class="tlabel"><b>Check every part after writing</b><span>Reads the parts back and compares SHA-256 with the original. Takes longer, but catches a bad card.</span></span>
@@ -106,6 +107,7 @@
 
     <div class="goline" id="goline">
       <button class="btn primary press go" id="go" disabled><svg class="ic"><use href="#i-scissors"/></svg><span>Split it</span></button>
+      <button class="btn press" id="saveOnly" hidden><svg class="ic"><use href="#i-check"/></svg><span>Save cover only</span></button>
       <button class="btn press" id="clear" hidden><svg class="ic"><use href="#i-x"/></svg><span>Clear</span></button>
       <span class="why" id="why">Choose a file first.</span>
     </div>
@@ -128,6 +130,21 @@
         <button class="btn press" id="again"><svg class="ic"><use href="#i-layers"/></svg><span>Split another</span></button>
         <button class="btn press" id="clearAll"><svg class="ic"><use href="#i-x"/></svg><span>Clear</span></button>
       </div>
+    </div>
+  </section>
+
+  <!-- covers for everything already on the card -->
+  <section class="step" id="stepCard" aria-labelledby="h-card" hidden>
+    <div class="stephead"><span class="num"><svg class="ic"><use href="#i-layers"/></svg></span><h2 id="h-card">Covers for the whole card</h2></div>
+    <p class="steplede">Finds every game in <code class="code">nx2-flow/games</code> and fills in the covers that are missing. Covers already there are left alone.</p>
+    <div class="goline">
+      <button class="btn press" id="scanCard"><svg class="ic"><use href="#i-search"/></svg><span>Look for missing covers</span></button>
+      <span class="why" id="cardWhy"></span>
+    </div>
+    <div class="cardlist" id="cardList"></div>
+    <div class="goline" id="cardSaveLine" hidden>
+      <button class="btn primary press" id="saveCard"><svg class="ic"><use href="#i-check"/></svg><span id="saveCardLabel">Save covers</span></button>
+      <span class="why">Click a picture to see the other covers found for that game.</span>
     </div>
   </section>
 
@@ -181,7 +198,7 @@
       <label class="fld"><span>Developer password</span><input id="ss_devpassword" type="password" autocomplete="off"></label>
     </details>
   </section>
-  <p class="fine">Bunkatsu 0.2.0 · MIT licence · by TheOcarinaGuy</p>
+  <p class="fine">Bunkatsu 0.3.0 · MIT licence · by TheOcarinaGuy</p>
 </dialog>
 
 <script src="app.js"></script>

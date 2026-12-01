@@ -187,3 +187,26 @@ body{overflow-x:hidden}
 .artnote{margin:.3rem 0 0;font-size:.84rem;color:var(--soft)}
 .artnote:empty{display:none}
 .gicon.tall{height:5.6rem}
+
+/* already-split input, cover-only, whole card */
+.alt{margin:.7rem 0 0;font-size:.88rem;color:var(--soft)}
+.alt .linkbtn{margin:0;color:var(--ink)}
+.steplede{margin:-.3rem 0 1rem;font-size:.92rem;color:var(--soft)}
+.steplede .code{font-size:.78rem;color:var(--ink)}
+.num .ic{width:1rem;height:1rem}
+.cardlist{display:flex;flex-direction:column;gap:.6rem;margin:1rem 0}
+.cardlist:empty{display:none}
+.cg{display:flex;align-items:center;gap:.8rem;padding:.55rem .7rem;border:var(--bw) solid var(--edge);border-radius:12px;background:var(--bg)}
+.cgpic{flex:0 0 3.2rem;height:4.4rem;padding:0;border-radius:8px;overflow:hidden;border:2px solid var(--edge);background:var(--card);cursor:pointer;display:grid;place-items:center;color:var(--soft)}
+.cgpic img{width:100%;height:100%;object-fit:cover;display:block}
+.cgpic[disabled]{cursor:default}
+.cgpic.empty{border-style:dashed;border-color:var(--soft)}
+.cgmeta{flex:1;min-width:0;display:flex;flex-direction:column;gap:.2rem}
+.cgmeta b{font-family:"Bricolage Grotesque",system-ui;line-height:1.2;overflow-wrap:anywhere}
+.cgmeta span{font-size:.8rem;color:var(--soft);display:flex;flex-wrap:wrap;gap:.2rem .5rem;align-items:center}
+.cgmeta .code{font-size:.7rem}
+.cg .tick{flex:0 0 auto;display:flex;align-items:center;gap:.4rem;font-size:.82rem;font-weight:700;cursor:pointer}
+.cg .tick input{width:1.2rem;height:1.2rem;accent-color:var(--accent)}
+.cg.done{background:var(--mint)}
+.cg.fail{border-color:var(--soy)}
+.pill.ok{background:var(--t5);color:#1b1a17}

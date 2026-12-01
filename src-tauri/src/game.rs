@@ -107,7 +107,17 @@ pub fn from_pfs0(path: &Path) -> Option<TitleId> {
 
 pub fn identify(path: &Path) -> Option<TitleId> {
     let name = path.file_name()?.to_string_lossy();
-    from_name(&name).or_else(|| from_pfs0(path))
+    if let Some(t) = from_name(&name) {
+        return Some(t);
+    }
+    // a split folder: its first part starts with the archive's file list
+    let first = if path.is_dir() { path.join("00") } else { path.to_path_buf() };
+    from_pfs0(&first)
+}
+
+/// Is this folder a split game (parts 00, 01, … inside)?
+pub fn is_split_folder(path: &Path) -> bool {
+    path.is_dir() && path.join("00").is_file()
 }
 
 #[cfg(test)]

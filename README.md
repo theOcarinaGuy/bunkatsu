@@ -41,6 +41,10 @@ Runs on Windows, macOS and Linux.
     and a developer ID, which you request on the ScreenScraper forum.
 
   Keys are saved only in Bunkatsu's own settings file on your computer, readable by your user alone.
+- **Covers without splitting.** Choose a game that's already split (its folder of parts) or a file
+  that fits whole, and use *Save cover*. **Covers for the whole card** scans `nx2-flow/games`,
+  recognises every game (including parts cut by other tools, and the folders nx2-flow makes), and
+  saves the missing covers in one go. You can click a picture to see the other covers found.
 - **Safe.** It never overwrites anything, checks free space first, and removes a half-written
   folder if you cancel or something fails.
 

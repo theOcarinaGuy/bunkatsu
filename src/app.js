@@ -58,6 +58,16 @@ async function chooseFile() {
   if (picked) await setFile(picked);
 }
 
+async function chooseSplitFolder() {
+  const picked = await T.dialog.open({
+    title: "Choose a game folder that's already split",
+    directory: true,
+    multiple: false,
+    defaultPath: state.dest?.path || store.get("srcDir") || undefined,
+  });
+  if (picked) await setFile(picked);
+}
+
 async function setFile(path) {
   try {
     const info = await invoke("inspect_file", { path });
@@ -67,12 +77,16 @@ async function setFile(path) {
     $("srcCard").hidden = false;
     $("srcName").textContent = info.name;
     $("srcFacts").innerHTML = `<span>${size(info.size)}</span>` +
-      (info.needs_split ? `<span class="pill fat">${info.parts} parts</span>` : `<span class="pill">fits in one piece</span>`);
+      (info.already_split ? `<span class="pill">already split · ${info.parts} parts</span>`
+        : info.needs_split ? `<span class="pill fat">${info.parts} parts</span>` : `<span class="pill">fits in one piece</span>`);
     $("srcPath").textContent = info.path;
     const note = $("srcNote");
-    if (!info.needs_split) {
+    if (info.already_split) {
       note.hidden = false;
-      note.textContent = "This file is under 4 GB, so FAT32 takes it as it is. Copy it straight to the card; it doesn't need splitting.";
+      note.textContent = "This game is already split, so there's nothing to cut. You can still save its cover in step 3.";
+    } else if (!info.needs_split) {
+      note.hidden = false;
+      note.textContent = "This file is under 4 GB, so FAT32 takes it as it is: copy it straight to the card. You can still save its cover in step 3.";
     } else {
       note.hidden = true;
     }
@@ -201,7 +215,9 @@ function coverOptions() {
 
 function drawCover() {
   const boxEl = $("coverBox"), row = $("coverRow"), c = state.cover, g = state.game;
-  if (!c?.nx2flow || !g?.title || !state.file?.needs_split) { boxEl.hidden = true; return; }
+  $("stepCard").hidden = !c?.nx2flow;
+  const canSave = () => !c?.existing && !$("addCover").disabled && $("addCover").checked && !!state.pick;
+  if (!c?.nx2flow || !g?.title || !state.file) { boxEl.hidden = true; $("saveOnly").hidden = true; return; }
   boxEl.hidden = false;
   const add = $("addCover"), pick = $("artPick"), art = state.art;
   const opts = coverOptions();
@@ -247,6 +263,21 @@ function drawCover() {
   if (art?.problems?.length) note = (note ? note + " " : "") + art.problems.join(" · ");
   $("artNote").textContent = note;
   boxEl.classList.toggle("off", !add.checked && !add.disabled);
+  $("saveOnly").hidden = state.running || !canSave() || !$("result").hidden;
+  $("saveOnly").querySelector("span").textContent = state.file.needs_split ? "Save cover only" : "Save cover";
+}
+
+/** Save the chosen cover (and the full wrap, when there is one). Returns checklist lines. */
+async function saveCovers() {
+  const g = state.game, out = [];
+  const save = async (url, kind, what) => {
+    try { out.push(["ok", "check", `${what} saved: ${await invoke("save_cover", { dest: state.dest.path, titleId: g.title.base, url, kind })}`]); }
+    catch (e) { out.push(["no", "alert", `The ${what.toLowerCase()} wasn't saved: ${e}`]); }
+  };
+  await save(state.pick, "front", "Cover");
+  const wrap = (state.art?.choices || []).find((a) => a.kind === "wrap");
+  if (wrap && !$("wrapRow").hidden && $("addWrap").checked) await save(wrap.url, "wrap", "Full box wrap");
+  return out;
 }
 
 /* ---------- step 2: the destination ---------- */
@@ -263,6 +294,7 @@ async function chooseDest() {
 async function setDest(path, quiet) {
   try {
     const info = await invoke("dest_info", { path });
+    if (state.dest?.path !== info.path) { state.cardGames = null; state.cardToken = (state.cardToken || 0) + 1; $("cardList").innerHTML = ""; $("cardWhy").textContent = ""; $("cardSaveLine").hidden = true; }
     state.dest = info;
     store.set("dest", info.path);
     renderDest();
@@ -344,6 +376,7 @@ function renderDrives() {
 function problems() {
   const f = state.file, d = state.dest;
   if (!f) return { block: "Choose a file first." };
+  if (f.already_split) return { block: "Already split. Nothing to cut." };
   if (!f.needs_split) return { block: "This file doesn't need splitting." };
   if (!d) return { block: "Choose where the parts go." };
   const warns = [];
@@ -375,6 +408,7 @@ function update() {
   $("go").disabled = !!p.block || state.running;
   $("clear").hidden = (!state.file && !state.dest) || state.running;
   $("why").textContent = p.block || "Ready when you are.";
+  $("verifyRow").hidden = !!state.file && !state.file.needs_split;
   if (state.file?.needs_split) {
     $("plan").hidden = false;
     $("planPath").textContent = p.out ? join(p.out, "") : state.file.name + sep();
@@ -437,7 +471,7 @@ async function go() {
 }
 
 function setLocked(on) {
-  for (const id of ["changeFile", "pickDest", "pickFile", "refreshDrives", "verify"]) $(id).disabled = on;
+  for (const id of ["changeFile", "pickDest", "pickFile", "pickSplit", "refreshDrives", "verify", "scanCard", "saveCard"]) $(id).disabled = on;
   if (!on) renderCover(); else drawCover();
   document.querySelectorAll(".drive").forEach((b) => (b.disabled = on));
 }
@@ -477,13 +511,7 @@ async function onDone(o) {
   const wantCover = o.verified !== false && !$("coverBox").hidden && $("addCover").checked && !$("addCover").disabled && !c?.existing;
   if (wantCover && state.pick) {
     $("pStage").textContent = "Adding the cover…";
-    const save = async (url, kind, what) => {
-      try { covers.push(["ok", "check", `${what} saved: ${await invoke("save_cover", { dest: state.dest.path, titleId: g.title.base, url, kind })}`]); }
-      catch (e) { covers.push(["no", "alert", `The ${what.toLowerCase()} wasn't saved: ${e}`]); }
-    };
-    await save(state.pick, "front", "Cover");
-    const wrap = (state.art?.choices || []).find((a) => a.kind === "wrap");
-    if (wrap && !$("wrapRow").hidden && $("addWrap").checked) await save(wrap.url, "wrap", "Full box wrap");
+    covers.push(...(await saveCovers()));
   }
   finish();
   state.outDir = o.out_dir;
@@ -519,6 +547,17 @@ function resetResult() {
 
 /* ---------- wiring ---------- */
 $("pickFile").addEventListener("click", chooseFile);
+$("pickSplit").addEventListener("click", chooseSplitFolder);
+$("saveOnly").addEventListener("click", async () => {
+  const b = $("saveOnly");
+  b.disabled = true;
+  const lines = await saveCovers();
+  b.disabled = false;
+  const bad = lines.find(([k]) => k === "no");
+  toast(bad ? bad[2] : lines.map(([, , m]) => m.split(":")[0]).join(" and "), !!bad);
+  await refreshCover();
+  if (!$("stepCard").hidden && state.cardGames) scanCard();
+});
 $("changeFile").addEventListener("click", chooseFile);
 $("pickDest").addEventListener("click", chooseDest);
 $("refreshDrives").addEventListener("click", () => refreshDrives(true));
@@ -539,6 +578,7 @@ function forgetGame() {
   state.art = null; state.artFor = null; state.pick = null; artToken++;
   $("gameId").hidden = true;
   renderCover();
+  if (state.dest) refreshCover(); // the card (and its whole-card covers) is still chosen
 }
 $("again").addEventListener("click", () => {
   state.file = null;
@@ -609,6 +649,94 @@ $("refreshList").addEventListener("click", async () => {
   refreshListLine();
 });
 refreshListLine();
+
+/* ---------- covers for the whole card ---------- */
+async function scanCard() {
+  if (!state.dest) return;
+  const token = (state.cardToken = (state.cardToken || 0) + 1);
+  $("cardWhy").textContent = "Looking at the card…";
+  $("cardSaveLine").hidden = true;
+  let games;
+  try { games = await invoke("scan_card", { dest: state.dest.path }); }
+  catch (e) { $("cardWhy").textContent = String(e); return; }
+  if (token !== state.cardToken) return;
+  state.cardGames = games.map((g) => ({ ...g, opts: [], pick: 0, want: !g.cover && !!g.title, status: g.cover ? "has" : g.title ? "looking" : "unknown" }));
+  const missing = state.cardGames.filter((g) => g.status === "looking").length;
+  $("cardWhy").textContent = !games.length ? "No games in nx2-flow/games yet."
+    : `${games.length} game${games.length === 1 ? "" : "s"} on the card, ${missing} without a cover.`;
+  drawCard();
+  // a few at a time, so the art sites aren't hammered
+  const queue = state.cardGames.filter((g) => g.status === "looking");
+  const worker = async () => {
+    for (let g; (g = queue.shift()); ) {
+      if (token !== state.cardToken) return;
+      try {
+        const t = await invoke("lookup_title", { id: g.title.base });
+        g.name = t.name || nameFromFile(g.label) || g.title.base;
+        const art = await invoke("find_art", { name: g.name });
+        g.opts = (art.choices || []).filter((a) => a.kind === "front");
+        if (t.icon_url) g.opts.push({ source: "eshop", kind: "front", url: t.icon_url, preview: t.icon });
+        g.wrap = (art.choices || []).find((a) => a.kind === "wrap") || null;
+      } catch (e) { g.problem = String(e); }
+      g.status = g.opts.length ? "found" : "none";
+      g.want = g.opts.length > 0;
+      if (token === state.cardToken) drawCard();
+    }
+  };
+  await Promise.all([worker(), worker(), worker()]);
+}
+
+function drawCard() {
+  const list = state.cardGames || [];
+  $("cardList").innerHTML = list.map((g, i) => {
+    const o = g.opts[g.pick];
+    const label = g.name || nameFromFile(g.label) || g.label;
+    const status = {
+      has: `<span class="pill ok">has a cover</span>`,
+      looking: `<span>looking for covers…</span>`,
+      found: `<span>${esc(SOURCE[o?.source] || "")}${g.opts.length > 1 ? ` · ${g.pick + 1} of ${g.opts.length}` : ""}${g.wrap ? " · plus full wrap" : ""}</span>`,
+      none: `<span>no cover found${g.problem ? ": " + esc(g.problem) : ""}</span>`,
+      unknown: `<span>can't tell which game this is (no title ID)</span>`,
+      saved: `<span class="pill ok">cover saved</span>`,
+      failed: `<span>${esc(g.problem || "not saved")}</span>`,
+    }[g.status];
+    return `<div class="cg${g.status === "saved" ? " done" : g.status === "failed" ? " fail" : ""}">
+      <button class="cgpic${o ? "" : " empty"}" data-cycle="${i}" ${g.opts.length > 1 && g.status === "found" ? "" : "disabled"} aria-label="Other covers for ${esc(label)}">
+        ${o?.preview ? `<img alt="" src="${esc(o.preview)}">` : icon(g.status === "has" || g.status === "saved" ? "check" : "package")}</button>
+      <div class="cgmeta"><b>${esc(label)}</b><span>${g.title ? `<code class="code">${esc(g.title.base)}</code>` : ""}${status}</span></div>
+      ${g.status === "found" ? `<label class="tick"><input type="checkbox" data-want="${i}"${g.want ? " checked" : ""}>Save</label>` : ""}
+    </div>`;
+  }).join("");
+  const n = list.filter((g) => g.status === "found" && g.want).length;
+  $("cardSaveLine").hidden = !n;
+  $("saveCardLabel").textContent = `Save ${n} cover${n === 1 ? "" : "s"}`;
+}
+
+$("scanCard").addEventListener("click", scanCard);
+$("cardList").addEventListener("click", (e) => {
+  const b = e.target.closest("[data-cycle]");
+  if (b) { const g = state.cardGames[+b.dataset.cycle]; g.pick = (g.pick + 1) % g.opts.length; drawCard(); }
+});
+$("cardList").addEventListener("change", (e) => {
+  const c = e.target.closest("[data-want]");
+  if (c) { state.cardGames[+c.dataset.want].want = c.checked; drawCard(); }
+});
+$("saveCard").addEventListener("click", async () => {
+  const todo = (state.cardGames || []).filter((g) => g.status === "found" && g.want);
+  $("saveCard").disabled = true;
+  let saved = 0;
+  for (const g of todo) {
+    try {
+      await invoke("save_cover", { dest: state.dest.path, titleId: g.title.base, url: g.opts[g.pick].url, kind: "front" });
+      if (g.wrap) { try { await invoke("save_cover", { dest: state.dest.path, titleId: g.title.base, url: g.wrap.url, kind: "wrap" }); } catch (e) {} }
+      g.status = "saved"; saved++;
+    } catch (e) { g.status = "failed"; g.problem = String(e); }
+    drawCard();
+  }
+  $("saveCard").disabled = false;
+  $("cardWhy").textContent = `Saved ${saved} cover${saved === 1 ? "" : "s"}${saved < todo.length ? `, ${todo.length - saved} failed` : ""}.`;
+  refreshCover();
+});
 
 // settings: box art sources (keys stay in the app's own settings file)
 const ART_FIELDS = {
