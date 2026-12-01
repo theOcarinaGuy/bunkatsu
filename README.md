@@ -1,0 +1,94 @@
+<p align="center"><img src="design/icon.png" width="112" alt=""></p>
+
+# Bunkatsu 分割
+
+**Split big Switch files so they fit on a FAT32 SD card.** Pick a `.nsp`, `.xci` or `.nsz`, pick
+your SD card, press *Split it*. Bunkatsu writes the split-folder layout that the Switch reads as
+one file, sets the archive bit for you, and checks every byte afterwards.
+
+Runs on Windows, macOS and Linux.
+
+![Bunkatsu](docs/screenshot.png)
+
+## What it does
+
+- **Any file, from anywhere.** Choose it with the file picker, or drop it on the window.
+- **Any destination.** SD cards and USB drives show up by themselves as you plug them in, with their
+  format (FAT32, exFAT…) and free space. Click one to write straight to it, or choose any folder.
+- **The Switch split layout.** `Game.nsp` becomes a *folder* called `Game.nsp` holding parts
+  `00`, `01`, `02`… of 4 GiB − 64 KiB (`0xFFFF0000` bytes) each. Atmosphère, DBI, Tinfoil and
+  the other installers read that folder as the original file.
+- **Archive bit set automatically** when the destination is a FAT32 drive, on all three systems.
+- **Verified.** It hashes the file with SHA-256 while it writes, then reads every part back from the
+  card and compares. On Linux it drops the parts from the cache first, so the check reads the card
+  itself and not memory.
+- **Safe.** It never overwrites anything, checks free space first, and removes a half-written
+  folder if you cancel or something fails.
+
+## Download
+
+Get the installer for your system from the [Releases](../../releases) page:
+
+| System | File |
+|---|---|
+| Windows 10/11 | `Bunkatsu_x.y.z_x64-setup.exe` (or the `.msi`) |
+| macOS, Apple Silicon | `Bunkatsu_x.y.z_aarch64.dmg` |
+| macOS, Intel | `Bunkatsu_x.y.z_x64.dmg` |
+| Linux | `.AppImage` (runs anywhere), `.deb` or `.rpm` |
+
+The builds are not code-signed yet, so the first launch needs one extra click:
+
+- **Windows:** SmartScreen says "Windows protected your PC" → *More info* → *Run anyway*.
+- **macOS:** right-click the app → *Open* → *Open*. If macOS says it is damaged, run
+  `xattr -dr com.apple.quarantine /Applications/Bunkatsu.app` once.
+- **Linux AppImage:** `chmod +x Bunkatsu_*.AppImage`, then run it.
+
+## Using it
+
+1. **File to split.** *Choose file…* or drop the file on the window. Files under 4 GB don't need
+   splitting, and Bunkatsu tells you so.
+2. **Save to.** Click your SD card under *Drives found*, or *Choose folder…* for a subfolder or any
+   other place.
+3. **Split it.** Leave *Check every part after writing* on unless you are in a hurry.
+
+When it's done, put the card in the Switch and install the folder like any `.nsp`.
+
+### If the archive bit couldn't be set
+
+The bit belongs to the FAT32 card, so it can only be set when Bunkatsu writes **directly to the
+card**. If you split to your computer's drive and copy the folder over afterwards, set the bit on
+the console: in **Hekate**, *Tools → Arch bit · RCM · Touch · Partitions → Fix Archive bit*.
+
+## Build from source
+
+You need [Rust](https://rustup.rs), Node.js 20+, and the
+[Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) for your system.
+
+```bash
+npm install
+npm run dev        # run it
+npm run build      # installers end up in src-tauri/target/release/bundle/
+cargo test --manifest-path src-tauri/Cargo.toml
+```
+
+The UI is plain HTML/CSS/JS in `src/`. After editing `src/index.template.html` or
+`src/icons.svg`, run `python3 build-html.py`, which puts the icons into `src/index.html`.
+
+An end-to-end test on a real FAT32 volume (it writes a multi-part split, verifies it and checks
+the archive bit):
+
+```bash
+BUNKATSU_SRC=/path/to/big.nsp BUNKATSU_FAT_DIR=/media/you/SDCARD \
+  cargo test --release --manifest-path src-tauri/Cargo.toml -- --ignored --nocapture
+```
+
+Releases: push a tag such as `v0.1.0`, and GitHub Actions builds every installer and attaches
+them to a draft release.
+
+## Credits
+
+The design is *Dashi Pop*. The fonts are Bricolage Grotesque, Zen Maru Gothic and Martian Mono
+(SIL Open Font License), bundled so the app works offline. The icons are drawn after
+[Lucide](https://lucide.dev) (ISC).
+
+MIT © 2026 TheOcarinaGuy

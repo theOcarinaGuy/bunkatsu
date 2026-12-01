@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bunkatsu</title>
+<script src="theme.js"></script>
+<link rel="stylesheet" href="fonts.css">
+<link rel="stylesheet" href="dashi-pop.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<!--SPRITE-->
+
+<div class="app">
+  <header class="bar">
+    <span class="brand"><i aria-hidden="true"></i>Bunkatsu<small lang="ja">分割</small></span>
+    <nav aria-label="Tools">
+      <button class="iconbtn press" data-open="settings" aria-label="Settings"><svg class="ic"><use href="#i-settings"/></svg></button>
+    </nav>
+  </header>
+
+  <section class="top home">
+    <h1>Split big games<br>for FAT32 cards.</h1>
+    <p class="lede">Pick a file and where it should go. Bunkatsu cuts it into 4&nbsp;GB parts that the Switch reads as one file.</p>
+  </section>
+
+  <!-- 1 · source -->
+  <section class="step" id="stepSrc" aria-labelledby="h-src">
+    <div class="stephead"><span class="num">1</span><h2 id="h-src">File to split</h2></div>
+
+    <div class="drop" id="drop">
+      <svg class="ic big" aria-hidden="true"><use href="#i-file"/></svg>
+      <p><b>Drop a .nsp, .xci or .nsz here</b><span>or pick it from any folder on this computer</span></p>
+      <button class="btn primary press" id="pickFile"><svg class="ic"><use href="#i-folderopen"/></svg><span>Choose file…</span></button>
+    </div>
+
+    <div class="picked" id="srcCard" hidden>
+      <span class="pico t2"><svg class="ic"><use href="#i-package"/></svg></span>
+      <div class="pmeta">
+        <b id="srcName"></b>
+        <span class="facts-inline" id="srcFacts"></span>
+        <span class="path" id="srcPath"></span>
+      </div>
+      <button class="btn press small" id="changeFile"><svg class="ic"><use href="#i-folderopen"/></svg><span>Change</span></button>
+    </div>
+    <p class="note" id="srcNote" hidden></p>
+  </section>
+
+  <!-- 2 · destination -->
+  <section class="step" id="stepDest" aria-labelledby="h-dest">
+    <div class="stephead"><span class="num">2</span><h2 id="h-dest">Save to</h2></div>
+
+    <div class="picked" id="destCard">
+      <span class="pico t5" id="destIco"><svg class="ic"><use href="#i-folder"/></svg></span>
+      <div class="pmeta">
+        <b id="destName">No folder chosen yet</b>
+        <span class="facts-inline" id="destFacts">Pick your SD card below, or any folder.</span>
+        <span class="path" id="destPath"></span>
+      </div>
+      <button class="btn press small" id="pickDest"><svg class="ic"><use href="#i-folderopen"/></svg><span>Choose folder…</span></button>
+    </div>
+
+    <div class="drives-head">
+      <h3>Drives found</h3>
+      <button class="iconbtn press small" id="refreshDrives" aria-label="Look for drives again"><svg class="ic"><use href="#i-refresh"/></svg></button>
+    </div>
+    <div class="drives" id="drives" role="list"></div>
+    <div class="warns" id="destWarns"></div>
+  </section>
+
+  <!-- 3 · go -->
+  <section class="step" id="stepGo" aria-labelledby="h-go">
+    <div class="stephead"><span class="num">3</span><h2 id="h-go">Split it</h2></div>
+
+    <div class="plan" id="plan" hidden>
+      <p class="planline">Creates <code class="code" id="planPath"></code></p>
+      <div class="parts" id="parts" aria-hidden="true"></div>
+    </div>
+
+    <label class="toggle">
+      <input type="checkbox" id="verify" checked>
+      <span class="knob" aria-hidden="true"></span>
+      <span class="tlabel"><b>Check every part after writing</b><span>Reads the parts back and compares SHA-256 with the original. Takes longer, but catches a bad card.</span></span>
+    </label>
+
+    <div class="goline" id="goline">
+      <button class="btn primary press go" id="go" disabled><svg class="ic"><use href="#i-scissors"/></svg><span>Split it</span></button>
+      <span class="why" id="why">Choose a file first.</span>
+    </div>
+
+    <div class="progress" id="progress" hidden aria-live="polite">
+      <div class="ptitle"><b id="pStage">Writing</b><span id="pPct">0%</span></div>
+      <div class="bar-outer"><div class="bar-fill" id="pFill"></div></div>
+      <p class="pstats" id="pStats">Starting…</p>
+      <button class="btn press" id="cancel"><svg class="ic"><use href="#i-x"/></svg><span>Cancel</span></button>
+    </div>
+
+    <div class="result" id="result" hidden>
+      <div class="banner done"><span class="bico"><svg class="ic"><use href="#i-check"/></svg></span>
+        <span><b id="rTitle">Done</b><span id="rSub"></span></span></div>
+      <ul class="checks" id="rChecks"></ul>
+      <div class="coderow sha"><span class="shalabel">SHA-256</span><code class="code" id="rSha"></code>
+        <button class="copy press" id="copySha"><svg class="ic"><use href="#i-copy"/></svg><span>Copy</span></button></div>
+      <div class="actions">
+        <button class="btn primary press" id="reveal"><svg class="ic"><use href="#i-folderopen"/></svg><span>Show in folder</span></button>
+        <button class="btn press" id="again"><svg class="ic"><use href="#i-layers"/></svg><span>Split another</span></button>
+      </div>
+    </div>
+  </section>
+
+  <p class="fine foot">Parts are 4 GiB − 64 KiB, named 00, 01, 02… inside a folder with the file's own name, the layout Atmosphère, DBI and Tinfoil install from.</p>
+</div>
+
+<div class="dropveil" id="dropveil" aria-hidden="true"><div><svg class="ic big"><use href="#i-file"/></svg><b>Drop to choose this file</b></div></div>
+
+<dialog id="settings" class="sheet">
+  <div class="sheet-head"><h2>Settings</h2>
+    <button class="iconbtn press" data-close aria-label="Close"><svg class="ic"><use href="#i-x"/></svg></button></div>
+  <fieldset class="themes"><legend>Theme</legend>
+    <label class="swl"><input type="radio" name="theme" value="auto"><span class="sw sw-auto"></span><span class="swn">Auto</span></label>
+    <label class="swl"><input type="radio" name="theme" value="porcelain"><span class="sw sw-porcelain"></span><span class="swn">Porcelain</span></label>
+    <label class="swl"><input type="radio" name="theme" value="kombu"><span class="sw sw-kombu"></span><span class="swn">Kombu</span></label>
+    <label class="swl"><input type="radio" name="theme" value="katsuo"><span class="sw sw-katsuo"></span><span class="swn">Katsuo</span></label>
+    <label class="swl"><input type="radio" name="theme" value="shoyu"><span class="sw sw-shoyu"></span><span class="swn">Shoyu</span></label>
+  </fieldset>
+  <p class="fine">Bunkatsu 0.1.0 · MIT licence · by TheOcarinaGuy</p>
+</dialog>
+
+<script src="app.js"></script>
+</body>
+</html>

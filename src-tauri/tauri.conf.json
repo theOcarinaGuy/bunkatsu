@@ -1,0 +1,35 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Bunkatsu",
+  "version": "0.1.0",
+  "identifier": "io.github.theocarinaguy.bunkatsu",
+  "build": {
+    "frontendDist": "../src"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "label": "main",
+        "title": "Bunkatsu",
+        "width": 920,
+        "height": 760,
+        "minWidth": 520,
+        "minHeight": 560,
+        "dragDropEnabled": true
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; script-src 'self'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "category": "Utility",
+    "shortDescription": "Split big Switch files for FAT32 SD cards",
+    "longDescription": "Bunkatsu splits large NSP, XCI and NSZ files into the Switch split-folder format (parts 00, 01, … of 4 GiB − 64 KiB, archive bit set) so they fit on a FAT32 SD card.",
+    "copyright": "© 2026 TheOcarinaGuy · MIT",
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"]
+  }
+}

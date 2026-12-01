@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <rect x="112" y="112" width="840" height="840" rx="190" fill="#1b1a17"/>
+  <rect x="72" y="72" width="840" height="840" rx="190" fill="#ffd25a" stroke="#1b1a17" stroke-width="44"/>
+  <!-- three stacked parts of one file, nudged apart like a cut -->
+  <g stroke="#1b1a17" stroke-width="36" stroke-linejoin="round">
+    <rect x="300" y="226" width="384" height="150" rx="34" fill="#fff"/>
+    <rect x="300" y="417" width="384" height="150" rx="34" fill="#fff"/>
+    <rect x="300" y="608" width="384" height="150" rx="34" fill="#7cc6fe"/>
+  </g>
+  <g fill="#1b1a17" font-family="Martian Mono, DejaVu Sans Mono, monospace" font-weight="700" font-size="92">
+    <text x="346" y="333">00</text><text x="346" y="524">01</text><text x="346" y="715">02</text>
+  </g>
+</svg>
