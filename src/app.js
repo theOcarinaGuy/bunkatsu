@@ -54,7 +54,9 @@ async function chooseFile(add) {
     directory: false,
     defaultPath: store.get("srcDir") || undefined,
     filters: [
-      { name: "Switch files and archives", extensions: ["nsp", "xci", "nsz", "xcz", "rar", "zip", "7z", "001", "NSP", "XCI", "NSZ", "XCZ", "RAR", "ZIP", "7Z"] },
+      state.mode === "archive" && add !== true
+        ? { name: "Archives", extensions: ["rar", "zip", "7z", "001", "RAR", "ZIP", "7Z"] }
+        : { name: "Switch files and archives", extensions: ["nsp", "xci", "nsz", "xcz", "rar", "zip", "7z", "001", "NSP", "XCI", "NSZ", "XCZ", "RAR", "ZIP", "7Z"] },
       { name: "All files", extensions: ["*"] },
     ],
   });
@@ -73,7 +75,55 @@ async function chooseSplitFolder() {
   });
   if (!picked) return;
   if (await invoke("is_dump", { path: picked })) return showDump(picked);
+  setMode("split");
   state.queue = []; renderQueue(); await setFile(picked);
+}
+
+/* ---------- what the person came to do: only its steps are shown ---------- */
+const MODES = {
+  home: { name: "" },
+  split: { name: "Put games on the card", src: "Games to put on the card", dest: "Save to",
+    drop: ["Drop a .nsp, .xci or .nsz here", "or pick them from any folder on this computer. Several at once (a game, its update, its DLC) are done one after another.", "Choose files…"],
+    steps: { stepSrc: 1, stepDest: 2, stepGo: 3 } },
+  archive: { name: "Unpack an archive", src: "Archive to unpack", dest: "Save to",
+    drop: ["Drop a .rar, .zip or .7z here", "or pick it from any folder on this computer. It's unpacked on this computer first, then its games are put on the card. An archive in parts (.part1.rar, .001) is read whole.", "Choose an archive…"],
+    steps: { stepSrc: 1, stepDest: 2, stepGo: 3 } },
+  dump: { name: "Write my own dump", src: "Your dump", dest: "Save to: the card's nx2-flow/games folder",
+    drop: ["Drop your dump's folder here", "the folder with exefs and romfs in it, or any folder above it: Bunkatsu finds the game inside.", "Choose the folder…"],
+    steps: { stepSrc: 1, stepDest: 2, stepDumpGo: 3 } },
+  covers: { name: "Add covers", dest: "Your card", steps: { stepDest: 1, stepCard: 2 } },
+};
+
+function setMode(m) {
+  if (state.mode === m) return;
+  state.mode = m;
+  const M = MODES[m];
+  $("app").dataset.mode = m;
+  $("startOver").hidden = m === "home";
+  $("modeName").textContent = M.name;
+  for (const [id, n] of Object.entries(M.steps || {})) $(id).querySelector(".num").textContent = n;
+  if (M.src) $("h-src").textContent = M.src;
+  if (M.dest) $("h-dest").textContent = M.dest;
+  if (M.drop) $("dropIcon").setAttribute("href", m === "dump" ? "#i-folder" : m === "archive" ? "#i-archive" : "#i-file");
+  if (M.drop) { $("dropTitle").textContent = M.drop[0]; $("dropText").textContent = M.drop[1]; $("pickLabel").textContent = M.drop[2]; }
+  if (m === "covers") { $("stepCard").hidden = false; if (state.dest && !state.cardGames) scanCard(); }
+  update();
+  window.scrollTo({ top: 0 });
+}
+
+/** Back to the start, forgetting the files (the card stays chosen). */
+function startOver() {
+  if (state.running || state.unpacking || state.dumping) return toast("Stop what's running first.", true);
+  clearAll(true);
+  setMode("home");
+}
+
+async function chooseDumpFolder() {
+  const picked = await T.dialog.open({ title: "Choose your dump's folder", directory: true, multiple: false, defaultPath: store.get("srcDir") || undefined });
+  if (!picked) return;
+  const path = Array.isArray(picked) ? picked[0] : picked;
+  if (await invoke("is_dump", { path })) return showDump(path);
+  toast("No dumped game was found in that folder: it needs exefs (with main and main.npdm) and romfs, up to 4 folders down.", true);
 }
 
 /* ---------- a dumped game: exefs/ + romfs/, written as an nx2-flow game folder ---------- */
@@ -81,9 +131,10 @@ async function chooseSplitFolder() {
 async function showDump(path) {
   if (state.dumping) return toast("A game is being written already.", true);
   const d = { path, info: null, name: null, error: null, result: null };
+  setMode("dump");
   state.dump = d;
   $("drop").hidden = true; $("altPick").hidden = true;
-  $("dumpBox").hidden = false;
+  $("dumpBox").hidden = false; $("stepDumpGo").hidden = false;
   $("dName").textContent = "Reading the dump…";
   $("dFacts").innerHTML = "<span>counting its files (a big game has hundreds of thousands)</span>";
   $("dPath").textContent = path;
@@ -235,9 +286,11 @@ listen("dump://done", async ({ payload: o }) => {
     const c = await invoke("cover_target", { dest: state.dest.path, titleId: d.info.base });
     if (c.nx2flow && !c.existing) {
       let url = null;
-      try { const art = await invoke("find_art", { name: d.name || d.info.folder_name }); url = (art.choices || []).find((a) => a.kind === "front")?.url || null; } catch (e) {}
+      const typed = lastSegment(o.game_dir).replace(/\s*\[[0-9A-Fa-f]{16}\]\s*$/, "").trim();
+      try { const art = await invoke("find_art", { name: d.name || typed || d.info.folder_name }); url = (art.choices || []).find((a) => a.kind === "front")?.url || null; } catch (e) {}
       url = url || d.iconUrl;
       if (url) { await invoke("save_cover", { dest: state.dest.path, titleId: d.info.base, url, kind: "front" }); msg += " Its cover was added to nx2-flow."; }
+      else msg += " No cover was found under that name: try the card's cover list in step 3, where you can type its name.";
     } else if (c.existing) msg += " nx2-flow already had its cover.";
   } catch (e) { msg += ` The cover wasn't added: ${e}`; }
   d.result = msg; d.resultTone = "ok";
@@ -271,6 +324,8 @@ async function addFiles(paths) {
     try { arc = await invoke("is_archive", { path }); } catch (e) {}
     if (arc) state.arcs.push(path); else plain.push(path);
   }
+  if (state.arcs.length && plain.length < paths.length) setMode("archive");
+  else if (plain.length && state.mode !== "split" && state.mode !== "archive") setMode("split");
   if (plain.length < paths.length) nextArchive();
   paths = plain;
   if (!paths.length) return;
@@ -715,7 +770,8 @@ function coverOptions() {
 
 function drawCover() {
   const boxEl = $("coverBox"), row = $("coverRow"), c = state.cover, g = state.game;
-  $("stepCard").hidden = !c?.nx2flow;
+  $("stepCard").hidden = !c?.nx2flow && state.mode !== "covers";
+  if (state.mode === "covers" && c?.nx2flow && !state.cardGames) scanCard();
   const canSave = () => !c?.existing && !$("addCover").disabled && $("addCover").checked && !!state.pick;
   if (!c?.root || !g?.title || !state.file) { boxEl.hidden = true; $("saveOnly").hidden = true; return; }
   const onCard = !!c.nx2flow;
@@ -993,7 +1049,9 @@ function update() {
   $("goAll").hidden = !many || state.running;
   $("goAll").disabled = !state.dest || state.running || state.unpacking || state.dumping;
   $("goAll").querySelector("span").textContent = `Do all ${state.queue.filter((q) => q.status !== "done").length}`;
-  $("clear").hidden = (!state.file && !state.dest) || state.running;
+  const busy = state.running || state.unpacking || state.dumping;
+  $("startOver").disabled = busy;
+  $("startOver").title = busy ? "Stop what's running first" : "Back to the start: choose something else to do";
   $("why").textContent = p.block || (state.unpacking ? "After the archive is unpacked." : "Ready when you are.");
   $("verifyRow").hidden = !!state.file?.already_split;
   if (state.file && !state.file.already_split) {
@@ -1191,7 +1249,7 @@ function resetResult() {
 }
 
 /* ---------- wiring ---------- */
-$("pickFile").addEventListener("click", () => chooseFile());
+$("pickFile").addEventListener("click", () => (state.mode === "dump" ? chooseDumpFolder() : chooseFile()));
 $("addMore").addEventListener("click", () => chooseFile(true));
 $("arcGo").addEventListener("click", unpackArchive);
 $("arcCancel").addEventListener("click", () => invoke("cancel_unpack"));
@@ -1210,7 +1268,7 @@ $("dCancel").addEventListener("click", () => invoke("cancel_dump"));
 $("dSkip").addEventListener("click", () => { invoke("skip_dump_check"); $("dSkip").disabled = true; });
 $("dFolder").addEventListener("input", () => { if (state.dump) { state.dump.result = null; renderDump(); } });
 document.querySelectorAll("input[name=dmode]").forEach((r) => r.addEventListener("change", () => { if (state.dump) { state.dump.result = null; renderDump(); } }));
-$("dDrop").addEventListener("click", () => { if (state.dumping) return; state.dump = null; $("dumpBox").hidden = true; showDropIfEmpty(); renderQueue(); });
+$("dDrop").addEventListener("click", () => { if (state.dumping) return; state.dump = null; $("dumpBox").hidden = true; $("stepDumpGo").hidden = true; showDropIfEmpty(); renderQueue(); });
 $("dIntoPick").addEventListener("click", async () => {
   const picked = await T.dialog.open({ title: "Pack romfs.bin in which folder?", directory: true, multiple: false, defaultPath: store.get("arcInto") || undefined });
   if (!picked) return;
@@ -1283,22 +1341,22 @@ $("again").addEventListener("click", () => {
   $("srcCard").hidden = true; $("drop").hidden = false; $("altPick").hidden = false; $("srcNote").hidden = true;
   resetResult(); update();
 });
-function clearAll() {
+function clearAll(keepDest) {
   if (state.running || state.unpacking || state.dumping) return;
-  state.dump = null; $("dumpBox").hidden = true;
+  state.dump = null; $("dumpBox").hidden = true; $("stepDumpGo").hidden = true;
   state.file = null; state.queue = []; renderQueue();
   state.arc = null; state.arcs = []; $("arcBox").hidden = true;
-  state.dest = null;
   forgetGame();
-  store.set("dest", "");
+  if (!keepDest) { state.dest = null; store.set("dest", ""); }
   $("srcCard").hidden = true; $("drop").hidden = false; $("altPick").hidden = false; $("srcNote").hidden = true;
-  resetDestCard();
+  if (!keepDest) resetDestCard();
   resetResult();
   renderDrives();
   update();
 }
-$("clear").addEventListener("click", clearAll);
-$("clearAll").addEventListener("click", clearAll);
+$("startOver").addEventListener("click", startOver);
+document.querySelectorAll("[data-task]").forEach((b) => b.addEventListener("click", () => setMode(b.dataset.task)));
+$("pickSplitCover").addEventListener("click", chooseSplitFolder);
 $("copySha").addEventListener("click", async () => {
   try { await navigator.clipboard.writeText($("rSha").textContent); toast("Copied"); } catch (e) { toast("Couldn't copy", true); }
 });
@@ -1382,9 +1440,20 @@ async function scanCard() {
   const worker = async () => {
     for (let g; (g = queue.shift()); ) {
       if (token !== state.cardToken) return;
+      await lookCover(g);
+      if (token === state.cardToken) drawCard();
+    }
+  };
+  await Promise.all([worker(), worker(), worker()]);
+}
+
+/** Covers for one game on the card: by its name in the game list, else the one typed (or its file's). */
+async function lookCover(g, typed) {
+      g.problem = null;
       try {
         const t = await invoke("lookup_title", { id: g.title.base });
-        g.name = t.name || nameFromFile(g.label) || g.title.base;
+        g.name = typed || t.name || nameFromFile(g.label) || g.title.base;
+        g.listed = !!t.name;
         const art = await invoke("find_art", { name: g.name });
         g.opts = (art.choices || []).filter((a) => a.kind === "front");
         if (t.icon_url) g.opts.push({ source: "eshop", kind: "front", url: t.icon_url, preview: t.icon });
@@ -1392,10 +1461,6 @@ async function scanCard() {
       } catch (e) { g.problem = String(e); }
       g.status = g.opts.length ? "found" : "none";
       g.want = g.opts.length > 0;
-      if (token === state.cardToken) drawCard();
-    }
-  };
-  await Promise.all([worker(), worker(), worker()]);
 }
 
 function drawCard() {
@@ -1415,7 +1480,8 @@ function drawCard() {
     return `<div class="cg${g.status === "saved" ? " done" : g.status === "failed" ? " fail" : ""}">
       <button class="cgpic${o ? "" : " empty"}" data-cycle="${i}" ${g.opts.length > 1 && g.status === "found" ? "" : "disabled"} aria-label="Other covers for ${esc(label)}">
         ${o?.preview ? `<img alt="" src="${esc(o.preview)}">` : icon(g.status === "has" || g.status === "saved" ? "check" : "package")}</button>
-      <div class="cgmeta"><b>${esc(label)}</b><span>${g.title ? `<code class="code">${esc(g.title.base)}</code>` : ""}${status}</span></div>
+      <div class="cgmeta"><b>${esc(label)}</b><span>${g.title ? `<code class="code">${esc(g.title.base)}</code>` : ""}${status}</span>
+        ${g.status === "none" || (g.status === "found" && !g.listed) ? `<span class="cgsearch"><input data-q="${i}" placeholder="Search by its name…" value="${esc(g.typed || "")}" spellcheck="false"><button class="btn press small" data-find="${i}"><svg class="ic"><use href="#i-search"/></svg><span>Search</span></button></span>` : ""}</div>
       ${g.status === "found" ? `<label class="tick"><input type="checkbox" data-want="${i}"${g.want ? " checked" : ""}>Save</label>` : ""}
     </div>`;
   }).join("");
@@ -1425,7 +1491,17 @@ function drawCard() {
 }
 
 $("scanCard").addEventListener("click", scanCard);
+async function searchCardGame(i) {
+  const g = state.cardGames[i], q = $("cardList").querySelector(`[data-q="${i}"]`)?.value.trim();
+  if (!g || !q) return;
+  g.typed = q; g.status = "looking"; drawCard();
+  await lookCover(g, q);
+  drawCard();
+}
+$("cardList").addEventListener("keydown", (e) => { const q = e.target.closest("[data-q]"); if (q && e.key === "Enter") searchCardGame(+q.dataset.q); });
 $("cardList").addEventListener("click", (e) => {
+  const f = e.target.closest("[data-find]");
+  if (f) return searchCardGame(+f.dataset.find);
   const b = e.target.closest("[data-cycle]");
   if (b) { const g = state.cardGames[+b.dataset.cycle]; g.pick = (g.pick + 1) % g.opts.length; drawCard(); }
 });
@@ -1508,3 +1584,5 @@ invoke("art_settings").then(showArtSettings).catch(() => {});
   update();
   setInterval(() => { if (!state.running && document.visibilityState === "visible") refreshDrives(true); }, 3000);
 })();
+
+setMode("home");

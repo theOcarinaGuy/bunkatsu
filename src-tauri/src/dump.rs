@@ -146,6 +146,48 @@ fn npdm_in_pfs0(path: &Path) -> Option<Vec<u8>> {
     None
 }
 
+/// The game's name as the folders above the dump tell it: of the dump's folder and the three
+/// above it, the one with the most real words once "ROM", "NS2", version numbers and the like are
+/// left out ("Fire-Emblem-Fortunes-Weave-NS2/FEFW ROM/131072" gives "Fire Emblem Fortunes Weave").
+pub fn name_hint(root: &Path) -> String {
+    const NOISE: &[&str] = &[
+        "rom", "roms", "dump", "dumps", "mydumps", "dumped", "ns", "ns1", "ns2", "nsw", "switch", "switch2", "nx", "exefs", "romfs",
+        "game", "games", "base", "update", "us", "eu", "jp", "usa", "eur", "jpn", "home", "mnt", "media", "run", "downloads", "documents",
+    ];
+    let clean = |n: &str| -> Vec<String> {
+        let mut out = String::new();
+        let mut depth = 0;
+        for c in n.chars() {
+            match c {
+                '[' | '(' => depth += 1,
+                ']' | ')' => depth = (depth as i32 - 1).max(0) as usize,
+                _ if depth == 0 => out.push(if c == '_' || c == '-' || c == '.' { ' ' } else { c }),
+                _ => {}
+            }
+        }
+        out.split_whitespace()
+            .filter(|w| {
+                let l = w.to_lowercase();
+                !NOISE.contains(&l.as_str()) && !(l.starts_with('v') && l[1..].chars().all(|c| c.is_ascii_digit())) && !l.chars().all(|c| c.is_ascii_digit())
+            })
+            .map(String::from)
+            .collect()
+    };
+    let mut best: Option<(usize, Vec<String>)> = None;
+    for dir in root.ancestors().take(4) {
+        let Some(n) = dir.file_name() else { break };
+        let words = clean(&n.to_string_lossy());
+        let score = words.iter().filter(|w| w.chars().filter(|c| c.is_alphabetic()).count() >= 2).count();
+        if score > best.as_ref().map_or(0, |b| b.0) {
+            best = Some((score, words));
+        }
+    }
+    match best {
+        Some((_, w)) => w.join(" "),
+        None => root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+    }
+}
+
 /// A FAT-safe folder name: no characters FAT forbids, no trailing dots or spaces.
 pub fn safe_name(s: &str) -> String {
     let t: String = s.chars().map(|c| if "<>:\"/\\|?*".contains(c) || (c as u32) < 32 { ' ' } else { c }).collect();
@@ -181,9 +223,7 @@ pub fn inspect(path: &Path) -> Result<DumpInfo, String> {
         (vec!["exefs.nsp".into()], fs::metadata(root.join("exefs.nsp")).map(|m| m.len()).unwrap_or(0))
     };
     let version = root.file_name().and_then(|n| n.to_str()).and_then(|n| n.parse::<u32>().ok());
-    // the name: the version folder's parent when the dump sits in one
-    let named = if version.is_some() { root.parent().unwrap_or(&root) } else { &root };
-    let folder_name = named.file_name().map(|n| n.to_string_lossy().replace(['_', '-'], " ")).unwrap_or_default();
+    let folder_name = name_hint(&root);
     let (romfs, romfs_files, romfs_bytes, image_size, biggest, biggest_name) = if root.join("romfs").is_dir() {
         let plan = romfs::Plan::new(&root.join("romfs")).map_err(|e| e.to_string())?;
         let (b, bn) = plan.biggest().unwrap_or_default();
@@ -594,7 +634,7 @@ mod tests {
         assert_eq!(info.title_id, "04007EF01F8AE000");
         assert_eq!(info.base, "04007EF01F8AE000");
         assert_eq!(info.version, Some(131072));
-        assert_eq!(info.folder_name, "FEFW ROM");
+        assert_eq!(info.folder_name, "FEFW");
         assert_eq!(info.exefs, vec!["main", "main.npdm", "sdk"]);
         assert_eq!(info.romfs, "folder");
         assert_eq!(info.romfs_files, 3);
@@ -608,6 +648,14 @@ mod tests {
         assert_eq!(find_roots(&mine), vec![g1, g2]);
         assert!(find_root(&mine).is_none(), "several: the person picks");
         assert!(inspect(&root.join("romfs")).is_err());
+    }
+
+    #[test]
+    fn names_from_the_folders_above() {
+        let p = Path::new("/mnt/seagate/MyDumps/Fire-Emblem-Fortunes-Weave-NS2/FEFW ROM/131072");
+        assert_eq!(name_hint(p), "Fire Emblem Fortunes Weave");
+        assert_eq!(name_hint(Path::new("/home/x/Zelda_Echoes [0100F2C0115B6000]/v0")), "Zelda Echoes");
+        assert_eq!(name_hint(Path::new("/d/Kirby Air Riders")), "Kirby Air Riders");
     }
 
     #[test]

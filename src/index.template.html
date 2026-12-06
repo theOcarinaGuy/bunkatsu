@@ -12,31 +12,53 @@
 <body>
 <!--SPRITE-->
 
-<div class="app">
+<div class="app" id="app" data-mode="home">
   <header class="bar">
     <span class="brand"><i aria-hidden="true"></i>Bunkatsu<small lang="ja">分割</small></span>
+    <span class="modename" id="modeName"></span>
     <nav aria-label="Tools">
+      <button class="btn press small" id="startOver" hidden title="Back to the start: choose something else to do"><svg class="ic"><use href="#i-refresh"/></svg><span>Start over</span></button>
       <button class="iconbtn press" data-open="settings" aria-label="Settings"><svg class="ic"><use href="#i-settings"/></svg></button>
     </nav>
   </header>
 
-  <section class="top home">
+  <section class="top home" data-show="home">
     <h1>Split big games<br>for FAT32 cards.</h1>
-    <p class="lede">Pick a file and where it should go. Bunkatsu cuts it into 4&nbsp;GB parts that the Switch reads as one file.</p>
+    <p class="lede">Bunkatsu cuts a game into 4&nbsp;GB parts that the Switch reads as one file, and puts it on your card. What do you want to do?</p>
+  </section>
+
+  <section class="tasks" data-show="home" aria-label="What do you want to do?">
+    <button class="task press" data-task="split">
+      <span class="pico t2"><svg class="ic"><use href="#i-scissors"/></svg></span>
+      <span class="tmeta"><b>Put games on the card</b><span>A .nsp, .xci or .nsz, with its update and DLC, split into parts for FAT32.</span></span>
+    </button>
+    <button class="task press" data-task="archive">
+      <span class="pico t4"><svg class="ic"><use href="#i-archive"/></svg></span>
+      <span class="tmeta"><b>Unpack an archive</b><span>A .rar, .zip or .7z holding a game: unpacked here, then put on the card.</span></span>
+    </button>
+    <button class="task press" data-task="dump">
+      <span class="pico t3"><svg class="ic"><use href="#i-cpu"/></svg></span>
+      <span class="tmeta"><b>Write my own dump</b><span>A game you dumped as exefs and romfs folders, as an nx2-flow game folder.</span></span>
+    </button>
+    <button class="task press" data-task="covers">
+      <span class="pico t5"><svg class="ic"><use href="#i-layers"/></svg></span>
+      <span class="tmeta"><b>Add covers</b><span>Fill in the covers missing from the games already on your card.</span></span>
+    </button>
+    <p class="fine taskhint">Or drop files or a folder anywhere on this window: Bunkatsu works out which.</p>
   </section>
 
   <!-- 1 · source -->
-  <section class="step" id="stepSrc" aria-labelledby="h-src">
+  <section class="step" id="stepSrc" aria-labelledby="h-src" data-show="split archive dump">
     <div class="stephead"><span class="num">1</span><h2 id="h-src">File to split or copy</h2></div>
 
     <div class="drop" id="drop">
-      <svg class="ic big" aria-hidden="true"><use href="#i-file"/></svg>
-      <p><b>Drop a .nsp, .xci or .nsz here, or a .rar, .zip or .7z</b><span>or pick it from any folder on this computer. Several at once (a game, its update, its DLC) are done one after another. An archive is unpacked first.</span></p>
-      <button class="btn primary press" id="pickFile"><svg class="ic"><use href="#i-folderopen"/></svg><span>Choose files…</span></button>
+      <svg class="ic big" aria-hidden="true"><use id="dropIcon" href="#i-file"/></svg>
+      <p><b id="dropTitle">Drop a .nsp, .xci or .nsz here</b><span id="dropText">or pick it from any folder on this computer.</span></p>
+      <button class="btn primary press" id="pickFile"><svg class="ic"><use href="#i-folderopen"/></svg><span id="pickLabel">Choose files…</span></button>
     </div>
-    <p class="alt" id="altPick"><button class="linkbtn" id="pickSplit">Or choose a folder</button>: your own dump of a game (its exefs and romfs folders), or a game that's already split (parts 00, 01…), to save just its cover.</p>
+    <p class="alt" id="altPick" data-show="never"><button class="linkbtn" id="pickSplit">Or choose a folder</button>: your own dump of a game (its exefs and romfs folders), or a game that's already split (parts 00, 01…), to save just its cover.</p>
 
-    <div class="arc" id="arcBox" hidden>
+    <div class="arc" id="arcBox" hidden data-show="archive">
       <div class="picked">
         <span class="pico t4"><svg class="ic"><use href="#i-archive"/></svg></span>
         <div class="pmeta">
@@ -74,7 +96,7 @@
       </div>
     </div>
 
-    <div class="arc dumpbox" id="dumpBox" hidden>
+    <div class="arc dumpbox" id="dumpBox" hidden data-show="dump">
       <div class="picked">
         <span class="pico t3" id="dIconBox"><img id="dIcon" alt="" hidden><svg class="ic" id="dIconFb"><use href="#i-cpu"/></svg></span>
         <div class="pmeta">
@@ -84,6 +106,55 @@
         </div>
         <button class="btn press small" id="dDrop"><svg class="ic"><use href="#i-x"/></svg><span>Leave it</span></button>
       </div>
+    </div>
+
+    <div class="picked" id="srcCard" hidden data-show="split archive">
+      <span class="pico t2"><svg class="ic"><use href="#i-package"/></svg></span>
+      <div class="pmeta">
+        <b id="srcName"></b>
+        <span class="facts-inline" id="srcFacts"></span>
+        <span class="path" id="srcPath"></span>
+      </div>
+      <button class="btn press small" id="changeFile"><svg class="ic"><use href="#i-folderopen"/></svg><span>Change</span></button>
+    </div>
+    <div class="gameid" id="gameId" hidden data-show="split archive">
+      <span class="gicon" id="gIconBox"><img id="gIcon" alt=""><svg class="ic gfallback" aria-hidden="true"><use href="#i-package"/></svg></span>
+      <div class="gmeta"><b id="gName"></b><span class="facts-inline" id="gFacts"></span></div>
+    </div>
+    <p class="note" id="srcNote" hidden data-show="split archive"></p>
+    <p class="alt" id="addLine" hidden data-show="split archive"><button class="linkbtn" id="addMore">Add more files</button> (its update, its DLC, another game), to do them one after another.</p>
+
+    <div class="queue" id="queue" hidden data-show="split archive">
+      <h3 id="qTitle">Queue</h3>
+      <ol class="qlist" id="qList"></ol>
+    </div>
+  </section>
+
+  <!-- 2 · destination -->
+  <section class="step" id="stepDest" aria-labelledby="h-dest" data-show="split archive dump covers">
+    <div class="stephead"><span class="num">2</span><h2 id="h-dest">Save to</h2></div>
+
+    <div class="picked" id="destCard">
+      <span class="pico t5" id="destIco"><svg class="ic"><use href="#i-folder"/></svg></span>
+      <div class="pmeta">
+        <b id="destName">No folder chosen yet</b>
+        <span class="facts-inline" id="destFacts">Pick your SD card below, or any folder.</span>
+        <span class="path" id="destPath"></span>
+      </div>
+      <button class="btn press small" id="pickDest"><svg class="ic"><use href="#i-folderopen"/></svg><span>Choose folder…</span></button>
+    </div>
+
+    <div class="drives-head">
+      <h3>Drives found</h3>
+      <button class="iconbtn press small" id="refreshDrives" aria-label="Look for drives again"><svg class="ic"><use href="#i-refresh"/></svg></button>
+    </div>
+    <div class="drives" id="drives" role="list"></div>
+    <div class="warns" id="destWarns"></div>
+  </section>
+
+  <!-- 3 · a dump: how and where -->
+  <section class="step" id="stepDumpGo" aria-labelledby="h-dgo" data-show="dump" hidden>
+    <div class="stephead"><span class="num">3</span><h2 id="h-dgo">Write it to the card</h2></div>
       <div class="choices" id="dChoices" role="radiogroup" aria-label="How its files go on the card">
         <label class="choice"><input type="radio" name="dmode" value="pack" checked>
           <span><b>Pack its files into romfs.bin</b> <span class="pill">recommended</span><span class="sub" id="dPackText"></span></span></label>
@@ -118,54 +189,10 @@
           <button class="btn press" id="dSkip" hidden><svg class="ic"><use href="#i-clock"/></svg><span>Skip checks</span></button>
         </div>
       </div>
-    </div>
-
-    <div class="picked" id="srcCard" hidden>
-      <span class="pico t2"><svg class="ic"><use href="#i-package"/></svg></span>
-      <div class="pmeta">
-        <b id="srcName"></b>
-        <span class="facts-inline" id="srcFacts"></span>
-        <span class="path" id="srcPath"></span>
-      </div>
-      <button class="btn press small" id="changeFile"><svg class="ic"><use href="#i-folderopen"/></svg><span>Change</span></button>
-    </div>
-    <div class="gameid" id="gameId" hidden>
-      <span class="gicon" id="gIconBox"><img id="gIcon" alt=""><svg class="ic gfallback" aria-hidden="true"><use href="#i-package"/></svg></span>
-      <div class="gmeta"><b id="gName"></b><span class="facts-inline" id="gFacts"></span></div>
-    </div>
-    <p class="note" id="srcNote" hidden></p>
-    <p class="alt" id="addLine" hidden><button class="linkbtn" id="addMore">Add more files</button> (its update, its DLC, another game), to do them one after another.</p>
-
-    <div class="queue" id="queue" hidden>
-      <h3 id="qTitle">Queue</h3>
-      <ol class="qlist" id="qList"></ol>
-    </div>
-  </section>
-
-  <!-- 2 · destination -->
-  <section class="step" id="stepDest" aria-labelledby="h-dest">
-    <div class="stephead"><span class="num">2</span><h2 id="h-dest">Save to</h2></div>
-
-    <div class="picked" id="destCard">
-      <span class="pico t5" id="destIco"><svg class="ic"><use href="#i-folder"/></svg></span>
-      <div class="pmeta">
-        <b id="destName">No folder chosen yet</b>
-        <span class="facts-inline" id="destFacts">Pick your SD card below, or any folder.</span>
-        <span class="path" id="destPath"></span>
-      </div>
-      <button class="btn press small" id="pickDest"><svg class="ic"><use href="#i-folderopen"/></svg><span>Choose folder…</span></button>
-    </div>
-
-    <div class="drives-head">
-      <h3>Drives found</h3>
-      <button class="iconbtn press small" id="refreshDrives" aria-label="Look for drives again"><svg class="ic"><use href="#i-refresh"/></svg></button>
-    </div>
-    <div class="drives" id="drives" role="list"></div>
-    <div class="warns" id="destWarns"></div>
   </section>
 
   <!-- 3 · go -->
-  <section class="step" id="stepGo" aria-labelledby="h-go">
+  <section class="step" id="stepGo" aria-labelledby="h-go" data-show="split archive">
     <div class="stephead"><span class="num">3</span><h2 id="h-go">Split it</h2></div>
 
     <div class="plan" id="plan" hidden>
@@ -198,7 +225,6 @@
       <button class="btn primary press go" id="go" disabled><svg class="ic"><use href="#i-scissors"/></svg><span>Split it</span></button>
       <button class="btn primary press" id="goAll" hidden><svg class="ic"><use href="#i-check"/></svg><span>Do all</span></button>
       <button class="btn press" id="saveOnly" hidden><svg class="ic"><use href="#i-check"/></svg><span>Save cover only</span></button>
-      <button class="btn press" id="clear" hidden><svg class="ic"><use href="#i-x"/></svg><span>Clear</span></button>
       <span class="why" id="why">Choose a file first.</span>
     </div>
 
@@ -222,14 +248,13 @@
       <div class="actions">
         <button class="btn primary press" id="reveal"><svg class="ic"><use href="#i-folderopen"/></svg><span>Show in folder</span></button>
         <button class="btn press" id="again"><svg class="ic"><use href="#i-layers"/></svg><span>Split another</span></button>
-        <button class="btn press" id="clearAll"><svg class="ic"><use href="#i-x"/></svg><span>Clear</span></button>
       </div>
     </div>
   </section>
 
   <!-- covers for everything already on the card -->
-  <section class="step" id="stepCard" aria-labelledby="h-card" hidden>
-    <div class="stephead"><span class="num"><svg class="ic"><use href="#i-layers"/></svg></span><h2 id="h-card">Covers for the whole card</h2></div>
+  <section class="step" id="stepCard" aria-labelledby="h-card" hidden data-show="covers">
+    <div class="stephead"><span class="num">2</span><h2 id="h-card">Covers for the whole card</h2></div>
     <p class="steplede">Finds every game in <code class="code">nx2-flow/games</code> and fills in the covers that are missing. Covers already there are left alone.</p>
     <div class="goline">
       <button class="btn press" id="scanCard"><svg class="ic"><use href="#i-search"/></svg><span>Look for missing covers</span></button>
@@ -240,9 +265,10 @@
       <button class="btn primary press" id="saveCard"><svg class="ic"><use href="#i-check"/></svg><span id="saveCardLabel">Save covers</span></button>
       <span class="why">Click a picture to see the other covers found for that game.</span>
     </div>
+    <p class="alt"><button class="linkbtn" id="pickSplitCover">Or choose one game folder that's already split</button> (parts 00, 01…), to save just its cover.</p>
   </section>
 
-  <p class="fine foot">Parts are 4 GiB − 64 KiB, named 00, 01, 02… inside a folder with the file's own name, the layout Atmosphère, DBI and Tinfoil install from.</p>
+  <p class="fine foot" data-show="split archive">Parts are 4 GiB − 64 KiB, named 00, 01, 02… inside a folder with the file's own name, the layout Atmosphère, DBI and Tinfoil install from.</p>
 </div>
 
 <div class="dropveil" id="dropveil" aria-hidden="true"><div><svg class="ic big"><use href="#i-file"/></svg><b>Drop to choose this file</b></div></div>
