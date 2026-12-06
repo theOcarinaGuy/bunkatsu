@@ -18,6 +18,9 @@ Runs on Windows, macOS and Linux.
 - **The Switch split layout.** `Game.nsp` becomes a *folder* called `Game.nsp` holding parts
   `00`, `01`, `02`… of 4 GiB − 64 KiB (`0xFFFF0000` bytes) each. Atmosphère, DBI, Tinfoil and
   the other installers read that folder as the original file.
+- **Several files at once.** Choose or drop a game, its update and its DLC together (or more games):
+  they go in a queue, a game before its update, an update before its DLC, and *Do all* splits or
+  copies them one after another. Each row says what will happen to it, then how it went.
 - **Small files too.** A file under 4 GB goes on the card as it is, in one piece: *Copy it* copies
   it with the same read-back check, and checks or repairs a copy that's already there.
 - **Archive bit set automatically** when the destination is a FAT32 drive, on all three systems.

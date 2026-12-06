@@ -11,7 +11,8 @@ const store = {
   set(k, v) { try { localStorage.setItem("bunkatsu." + k, v); } catch (e) {} },
 };
 
-const state = { file: null, dest: null, drives: [], running: false, outDir: null, startedAt: 0, speed: 0, lastDone: 0, lastT: 0 };
+const state = { file: null, dest: null, drives: [], running: false, outDir: null, startedAt: 0, speed: 0, lastDone: 0, lastT: 0,
+  queue: [], queueRun: false, stopQueue: false, waiter: null };
 
 /* ---------- formatting ---------- */
 function size(bytes) {
@@ -44,10 +45,10 @@ function toast(msg, bad) {
 }
 
 /* ---------- step 1: the file ---------- */
-async function chooseFile() {
+async function chooseFile(add) {
   const picked = await T.dialog.open({
-    title: "Choose the file to split",
-    multiple: false,
+    title: add === true ? "Add files" : "Choose the files to split or copy",
+    multiple: true,
     directory: false,
     defaultPath: store.get("srcDir") || undefined,
     filters: [
@@ -55,7 +56,10 @@ async function chooseFile() {
       { name: "All files", extensions: ["*"] },
     ],
   });
-  if (picked) await setFile(picked);
+  if (!picked) return;
+  const paths = Array.isArray(picked) ? picked : [picked];
+  if (add !== true) state.queue = [];
+  await addFiles(paths);
 }
 
 async function chooseSplitFolder() {
@@ -65,10 +69,129 @@ async function chooseSplitFolder() {
     multiple: false,
     defaultPath: state.dest?.path || store.get("srcDir") || undefined,
   });
-  if (picked) await setFile(picked);
+  if (picked) { state.queue = []; renderQueue(); await setFile(picked); }
 }
 
-async function setFile(path) {
+/* ---------- the queue: several files, done one after another ---------- */
+const KIND_ORDER = { base: 0, update: 1, dlc: 2 };
+const isNsp = (name) => /\.(nsp|nsz)$/i.test(name);
+
+/** Add files to the queue (a game, its update, its DLC…). The first becomes the one shown. */
+async function addFiles(paths) {
+  for (const path of paths) {
+    if (state.queue.some((q) => q.path === path)) continue;
+    let info;
+    try { info = await invoke("inspect_file", { path }); } catch (e) { toast(String(e), true); continue; }
+    if (info.already_split) {
+      if (paths.length === 1 && !state.queue.length) { renderQueue(); return setFile(path); }
+      toast(`${info.name} is already split, so it was left out.`, true);
+      continue;
+    }
+    const item = { path, info, title: null, name: null, status: "waiting", msg: "", ub: null };
+    state.queue.push(item);
+    invoke("identify_game", { path }).then((g) => {
+      item.title = g.title || null;
+      item.name = g.name || nameFromFile(info.name);
+      sortQueue(); renderQueue(); refreshQueueBases();
+    }).catch(() => {});
+  }
+  if (state.queue.length && !state.queue.some((q) => q.path === state.file?.path)) await setFile(state.queue[0].path);
+  renderQueue(); update();
+}
+
+/** A game before its update, its update before its DLC. */
+function sortQueue() {
+  const key = (q) => (q.title?.base || q.info.name.toLowerCase());
+  state.queue.sort((a, b) => key(a) < key(b) ? -1 : key(a) > key(b) ? 1
+    : (KIND_ORDER[a.title?.kind] ?? 0) - (KIND_ORDER[b.title?.kind] ?? 0));
+}
+
+/** The game's NSP waiting in the queue, for an update. */
+function baseInQueue(base) {
+  return state.queue.find((q) => q.title?.base === base && q.title.kind === "base" && isNsp(q.info.name) && q.status !== "failed" && q.status !== "skipped");
+}
+
+/** For every update in the queue: is its game's NSP on the card already? */
+async function refreshQueueBases() {
+  const d = state.dest;
+  if (!d || !state.cover?.nx2flow) return;
+  for (const q of state.queue) {
+    if (q.title?.kind !== "update" || q.ub?.dest === d.path) continue;
+    try { q.ub = { ...(await invoke("update_base", { dest: d.path, base: q.title.base })), dest: d.path }; } catch (e) {}
+  }
+  renderQueue();
+}
+
+/** What a queued file's row says: its result, or what will happen to it. */
+function queueNote(q) {
+  if (q.status === "done") return { tone: "ok", text: q.msg || "Done" };
+  if (q.status === "failed" || q.status === "skipped") return { tone: "bad", text: q.msg };
+  if (q.status === "running") return { tone: "", text: q.info.needs_split ? "Splitting" : "Copying" };
+  const n = state.cover?.nx2flow, kind = q.title?.kind;
+  if (n && kind === "dlc") return { tone: "bad", text: "DLC alone: nx2-flow can't use it, so it's skipped" };
+  if (n && kind === "update") {
+    if (q.ub?.dest === state.dest?.path && q.ub.nsp) return { tone: "ok", text: `Goes with ${q.ub.nsp}` };
+    if (baseInQueue(q.title.base)) return { tone: "ok", text: "Goes with its game's NSP, done first" };
+    if (q.ub?.dest === state.dest?.path) return { tone: "warn", text: q.ub.other ? "Its game is a .nup or folder: won't be used" : "Its game's NSP isn't on the card" };
+  }
+  return { tone: "warn", text: q.info.needs_split ? `Waiting · ${q.info.parts} parts` : "Waiting · one piece" };
+}
+
+function renderQueue() {
+  const q = state.queue, box = $("queue");
+  $("addLine").hidden = !state.file || state.file.already_split || state.running;
+  box.hidden = q.length < 2;
+  if (box.hidden) return;
+  const left = q.filter((x) => x.status !== "done").length;
+  $("qTitle").textContent = `${q.length} files, done one after another` + (left < q.length ? ` · ${q.length - left} done` : "");
+  $("qList").innerHTML = q.map((it, i) => {
+    const kind = it.title?.kind, st = queueNote(it);
+    return `<li class="qitem ${it.path === state.file?.path ? "cur" : ""} ${it.status}">
+      <button class="qpick press" data-i="${i}" ${state.running ? "disabled" : ""} title="${esc(it.path)}">
+        <span class="qname"><b>${esc(it.name || it.info.name)}</b>
+          <span class="facts-inline">${kind ? `<span class="pill kind ${kind}">${KIND[kind]}</span>` : ""}<span>${size(it.info.size)}</span></span></span>
+        <span class="qstate ${st.tone}">${esc(st.text)}</span>
+      </button>
+      <button class="iconbtn press small qdel" data-del="${i}" aria-label="Take it out of the queue" ${state.running ? "disabled" : ""}>${icon("x")}</button>
+    </li>`;
+  }).join("");
+}
+
+/** Resolve the queue's wait for the file being done (called by done / error / cancelled). */
+function settle(r) {
+  const w = state.waiter;
+  state.waiter = null;
+  if (w) return w(r);
+  // a file of the queue done by itself, with the main button: its row says how it went too
+  const q = state.queue.find((x) => x.path === state.file?.path);
+  if (q) { q.status = r.status; q.msg = r.msg; renderQueue(); update(); }
+}
+
+/** Do every file in the queue, one after another, each as if it had been chosen alone. */
+async function goAll() {
+  if (state.running || state.queueRun) return;
+  state.queueRun = true; state.stopQueue = false;
+  for (const q of state.queue) if (q.status !== "done") { q.status = "waiting"; q.msg = ""; }
+  let done = 0, bad = 0;
+  for (const q of state.queue) {
+    if (state.stopQueue) break;
+    if (q.status === "done") continue;
+    await setFile(q.path, true);
+    await checkUpdateBase();
+    const p = problems();
+    if (p.block) { q.status = "skipped"; q.msg = p.block; bad++; renderQueue(); continue; }
+    q.status = "running"; renderQueue();
+    const r = await new Promise((res) => { state.waiter = res; go(); });
+    q.status = r.status; q.msg = r.msg;
+    r.status === "done" ? done++ : bad++;
+    renderQueue();
+  }
+  state.queueRun = false;
+  renderQueue(); update();
+  toast(state.stopQueue ? `Stopped. ${done} done before that.` : `Queue finished: ${done} done${bad ? `, ${bad} not` : ""}.`, bad > 0 || state.stopQueue);
+}
+
+async function setFile(path, waitForGame) {
   try {
     const info = await invoke("inspect_file", { path });
     state.file = info;
@@ -93,7 +216,9 @@ async function setFile(path) {
     }
     resetResult();
     update();
-    identifyGame(info.path);
+    renderQueue();
+    const id = identifyGame(info.path);
+    if (waitForGame) await id;
   } catch (e) {
     toast(String(e), true);
   }
@@ -172,6 +297,8 @@ async function refreshCover() {
     try { state.cover = await invoke("cover_target", { dest: state.dest.path, titleId: t ? t.base : null }); } catch (e) {}
   }
   renderCover();
+  renderQueue();
+  refreshQueueBases();
 }
 
 async function findArt(base, name) {
@@ -420,7 +547,10 @@ function problems() {
       { label: "Save in nx2-flow/games", go: games }]);
   if (n && kind === "update") {
     const ub = state.updBase?.key === d.path + "\n" + state.game.title.base ? state.updBase : null;
-    if (ub && !ub.nsp)
+    const queued = !ub?.nsp && baseInQueue(state.game.title.base);
+    if (queued && queued.path !== f.path)
+      warns.push(["ok", `Goes with “${queued.info.name}”, which is in the queue and goes on the card first.`]);
+    else if (ub && !ub.nsp)
       warns.push(["", ub.other
         ? `nx2-flow lays an update only over its game's NSP. This game is on the card as “${ub.other}”, which isn't an NSP, so the update won't be used. A .nup usually has its update inside already.`
         : "nx2-flow lays an update over its game's NSP when both are in its games folder. The game's NSP isn't there yet: put it there too, or the update shows up as an error on the shelf."]);
@@ -477,6 +607,10 @@ function update() {
     : p.ex.complete === p.ex.parts ? "Check it" : whole ? "Copy it" : "Carry on";
   checkExisting();
   checkUpdateBase();
+  const many = state.queue.length >= 2;
+  $("goAll").hidden = !many || state.running;
+  $("goAll").disabled = !state.dest || state.running;
+  $("goAll").querySelector("span").textContent = `Do all ${state.queue.filter((q) => q.status !== "done").length}`;
   $("clear").hidden = (!state.file && !state.dest) || state.running;
   $("why").textContent = p.block || "Ready when you are.";
   $("verifyRow").hidden = !!state.file?.already_split;
@@ -551,11 +685,13 @@ async function go() {
   } catch (e) {
     finish();
     toast(String(e), true);
+    settle({ status: "failed", msg: String(e) });
   }
 }
 
 function setLocked(on) {
-  for (const id of ["changeFile", "pickDest", "pickFile", "pickSplit", "refreshDrives", "verify", "scanCard", "saveCard"]) $(id).disabled = on;
+  for (const id of ["changeFile", "pickDest", "pickFile", "pickSplit", "refreshDrives", "verify", "scanCard", "saveCard", "addMore", "goAll"]) $(id).disabled = on;
+  renderQueue();
   if (!on) renderCover(); else drawCover();
   document.querySelectorAll(".drive").forEach((b) => (b.disabled = on));
 }
@@ -655,8 +791,13 @@ async function onDone(o) {
   $("rSha").textContent = o.sha256;
   paintParts("verify", o.verified ? o.size : 0);
   state.existing = null;
+  state.updBase = null;
+  for (const q of state.queue) q.ub = null;
   refreshDrives(false);
   refreshCover();
+  refreshQueueBases();
+  settle(verifiedOk ? { status: "done", msg: whole ? (o.kept ? "Already there, checked" : "Copied") : `${o.parts} parts written` }
+    : { status: "failed", msg: "Didn't match the original" });
 }
 
 function resetResult() {
@@ -666,7 +807,24 @@ function resetResult() {
 }
 
 /* ---------- wiring ---------- */
-$("pickFile").addEventListener("click", chooseFile);
+$("pickFile").addEventListener("click", () => chooseFile());
+$("addMore").addEventListener("click", () => chooseFile(true));
+$("goAll").addEventListener("click", goAll);
+$("qList").addEventListener("click", (e) => {
+  if (state.running) return;
+  const del = e.target.closest("[data-del]");
+  if (del) {
+    const [gone] = state.queue.splice(+del.dataset.del, 1);
+    if (gone?.path === state.file?.path) {
+      if (state.queue.length) setFile(state.queue[0].path);
+      else { state.file = null; forgetGame(); $("srcCard").hidden = true; $("drop").hidden = false; $("altPick").hidden = false; $("srcNote").hidden = true; resetResult(); }
+    }
+    renderQueue(); update();
+    return;
+  }
+  const pick = e.target.closest(".qpick");
+  if (pick) setFile(state.queue[+pick.dataset.i].path);
+});
 $("pickSplit").addEventListener("click", chooseSplitFolder);
 $("saveOnly").addEventListener("click", async () => {
   const b = $("saveOnly");
@@ -678,7 +836,7 @@ $("saveOnly").addEventListener("click", async () => {
   await refreshCover();
   if (!$("stepCard").hidden && state.cardGames) scanCard();
 });
-$("changeFile").addEventListener("click", chooseFile);
+$("changeFile").addEventListener("click", () => chooseFile());
 $("pickDest").addEventListener("click", chooseDest);
 $("refreshDrives").addEventListener("click", () => refreshDrives(true));
 $("drives").addEventListener("click", (e) => {
@@ -709,14 +867,14 @@ function forgetGame() {
   if (state.dest) refreshCover(); // the card (and its whole-card covers) is still chosen
 }
 $("again").addEventListener("click", () => {
-  state.file = null;
+  state.file = null; state.queue = []; renderQueue();
   forgetGame();
   $("srcCard").hidden = true; $("drop").hidden = false; $("altPick").hidden = false; $("srcNote").hidden = true;
   resetResult(); update();
 });
 function clearAll() {
   if (state.running) return;
-  state.file = null;
+  state.file = null; state.queue = []; renderQueue();
   state.dest = null;
   forgetGame();
   store.set("dest", "");
@@ -742,11 +900,16 @@ listen("split://slow", (e) => note(`The card is being written at about ${e.paylo
   "With a microSD Express card that usually means the reader isn't an Express reader; a USB 3 card reader or an Express reader is many times faster."));
 listen("split://cancelled", (e) => {
   const ex = e.payload;
+  state.stopQueue = true;
   state.existing = null; finish(); renderParts();
+  settle({ status: "failed", msg: "Stopped" });
   toast(ex?.complete ? `Stopped. The ${ex.complete} finished ${ex.complete === 1 ? "part is" : "parts are"} kept, so “Carry on” picks up from there. Delete the folder if you don't want it.`
     : "Stopped. Nothing was left behind.");
 });
-listen("split://error", (e) => { state.existing = null; finish(); renderParts(); toast(String(e.payload), true); });
+listen("split://error", (e) => {
+  state.existing = null; finish(); renderParts(); toast(String(e.payload), true);
+  settle({ status: "failed", msg: String(e.payload).split(". ")[0] });
+});
 
 // drag and drop, anywhere on the window
 T.webview.getCurrentWebview().onDragDropEvent((e) => {
@@ -755,7 +918,7 @@ T.webview.getCurrentWebview().onDragDropEvent((e) => {
   if (state.running) return;
   if (p.type === "enter" || p.type === "over") veil.classList.add("on");
   else if (p.type === "leave") veil.classList.remove("on");
-  else if (p.type === "drop") { veil.classList.remove("on"); if (p.paths?.length) setFile(p.paths[0]); }
+  else if (p.type === "drop") { veil.classList.remove("on"); if (p.paths?.length) addFiles(p.paths); }
 });
 
 // settings sheet + themes

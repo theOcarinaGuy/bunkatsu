@@ -31,8 +31,8 @@
 
     <div class="drop" id="drop">
       <svg class="ic big" aria-hidden="true"><use href="#i-file"/></svg>
-      <p><b>Drop a .nsp, .xci or .nsz here</b><span>or pick it from any folder on this computer</span></p>
-      <button class="btn primary press" id="pickFile"><svg class="ic"><use href="#i-folderopen"/></svg><span>Choose file…</span></button>
+      <p><b>Drop a .nsp, .xci or .nsz here</b><span>or pick it from any folder on this computer. Several at once (a game, its update, its DLC) are done one after another.</span></p>
+      <button class="btn primary press" id="pickFile"><svg class="ic"><use href="#i-folderopen"/></svg><span>Choose files…</span></button>
     </div>
     <p class="alt" id="altPick"><button class="linkbtn" id="pickSplit">Or choose a game that's already split</button> (a folder with parts 00, 01…), to save just its cover.</p>
 
@@ -50,6 +50,12 @@
       <div class="gmeta"><b id="gName"></b><span class="facts-inline" id="gFacts"></span></div>
     </div>
     <p class="note" id="srcNote" hidden></p>
+    <p class="alt" id="addLine" hidden><button class="linkbtn" id="addMore">Add more files</button> (its update, its DLC, another game), to do them one after another.</p>
+
+    <div class="queue" id="queue" hidden>
+      <h3 id="qTitle">Queue</h3>
+      <ol class="qlist" id="qList"></ol>
+    </div>
   </section>
 
   <!-- 2 · destination -->
@@ -106,6 +112,7 @@
 
     <div class="goline" id="goline">
       <button class="btn primary press go" id="go" disabled><svg class="ic"><use href="#i-scissors"/></svg><span>Split it</span></button>
+      <button class="btn primary press" id="goAll" hidden><svg class="ic"><use href="#i-check"/></svg><span>Do all</span></button>
       <button class="btn press" id="saveOnly" hidden><svg class="ic"><use href="#i-check"/></svg><span>Save cover only</span></button>
       <button class="btn press" id="clear" hidden><svg class="ic"><use href="#i-x"/></svg><span>Clear</span></button>
       <span class="why" id="why">Choose a file first.</span>
