@@ -230,3 +230,15 @@ body{overflow-x:hidden}
 .qstate.warn{color:var(--soft)}
 .qitem.running .qstate::before{content:"… "}
 .pill.kind.dlc{background:var(--t6)}
+
+/* an archive, before it is unpacked */
+.arc{margin-top:.2rem;display:flex;flex-direction:column;gap:.7rem}
+.arclist{list-style:none;margin:0;padding:.6rem .8rem;border:var(--bw) solid var(--edge);border-radius:12px;background:var(--bg);display:flex;flex-direction:column;gap:.3rem;font-size:.9rem;max-height:14rem;overflow:auto}
+.arclist li{display:flex;justify-content:space-between;gap:1rem;align-items:baseline}
+.arclist li span:first-child{overflow-wrap:anywhere}
+.arclist li .sz{font:500 .8rem/1.2 "Martian Mono",ui-monospace,monospace;white-space:nowrap}
+.arclist li.rest{opacity:.55}
+.arclist li.game b{font-weight:800}
+.arcpw{max-width:22rem;margin:0}
+.arc .goline{margin:0}
+.arc .warn{margin:0}

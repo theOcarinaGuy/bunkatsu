@@ -24,6 +24,12 @@ sha2 = "0.10"
 sysinfo = { version = "0.33", default-features = false, features = ["disk"] }
 ureq = { version = "2", features = ["json"] }
 base64 = "0.22"
+# archives fed to it: unpacked to a folder on the computer, then split/copied as usual
+unrar = "0.5"            # RARLAB's own UnRAR (RAR4, RAR5, multi-part, passwords); freeware license, extraction only
+unrar_sys = "0.5"
+widestring = "1"
+zip = { version = "2", default-features = false, features = ["deflate", "deflate64", "bzip2", "zstd", "lzma", "aes-crypto"] }
+sevenz-rust2 = { version = "0.20", features = ["aes256"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

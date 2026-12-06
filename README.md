@@ -21,6 +21,14 @@ Runs on Windows, macOS and Linux.
 - **Several files at once.** Choose or drop a game, its update and its DLC together (or more games):
   they go in a queue, a game before its update, an update before its DLC, and *Do all* splits or
   copies them one after another. Each row says what will happen to it, then how it went.
+- **Straight from an archive.** Drop a `.rar`, `.zip` or `.7z` (or any part of one: `.part1.rar`,
+  `.r00`, `.7z.001`…). Bunkatsu lists what's inside, unpacks only the game files (`.nsp`, `.xci`,
+  `.nsz`, `.xcz`, `.nup`) into a folder next to the archive, and puts them in the queue. Once they're
+  safely on the card it deletes that folder, unless you tick *Keep the unpacked files*; the archive
+  itself is never touched. It asks for a password when the archive has one, says which part is
+  missing when one isn't there, and stops on a damaged archive instead of putting a damaged game on
+  the card (all three formats carry a checksum of every file). It needs free space next to the
+  archive for the game files, and checks that first.
 - **Small files too.** A file under 4 GB goes on the card as it is, in one piece: *Copy it* copies
   it with the same read-back check, and checks or repairs a copy that's already there.
 - **Archive bit set automatically** when the destination is a FAT32 drive, on all three systems.
@@ -123,10 +131,24 @@ BUNKATSU_SRC=/path/to/big.nsp BUNKATSU_FAT_DIR=/media/you/SDCARD \
   cargo test --release --manifest-path src-tauri/Cargo.toml -- --ignored --nocapture
 ```
 
+Tests on real archives (7z and ZIP made with the installed `7z`; RAR made with `rar` when it is
+installed, and otherwise checked on the sample RARs that ship with the unrar crate):
+
+```bash
+cargo test --manifest-path src-tauri/Cargo.toml real_archives -- --ignored --nocapture
+```
+
 Releases: push a tag such as `v0.1.0`, and GitHub Actions builds every installer and attaches
 them to a draft release.
 
 ## Credits
+
+RAR archives are opened with RARLAB's UnRAR source code (through the
+[unrar](https://crates.io/crates/unrar) crate), whose freeware license allows using it to unpack
+RAR archives but not to recreate the RAR compression; see the
+[UnRAR license](https://www.rarlab.com/license.htm). ZIP and 7z are read with the
+[zip](https://crates.io/crates/zip) and [sevenz-rust2](https://crates.io/crates/sevenz-rust2)
+crates (MIT/Apache-2.0).
 
 The design is *Dashi Pop*. The fonts are Bricolage Grotesque, Zen Maru Gothic and Martian Mono
 (SIL Open Font License), bundled so the app works offline. The icons are drawn after

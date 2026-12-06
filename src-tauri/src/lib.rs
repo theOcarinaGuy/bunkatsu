@@ -5,6 +5,7 @@ mod drives;
 mod game;
 mod splitter;
 mod titledb;
+mod unpack;
 
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
@@ -14,6 +15,116 @@ use tauri::{AppHandle, Emitter, Manager, State};
 
 #[derive(Default)]
 struct Job(Mutex<Option<Arc<splitter::Control>>>);
+
+#[derive(Default)]
+struct Unpacking(Mutex<Option<Arc<unpack::Control>>>);
+
+#[derive(serde::Serialize)]
+struct ArchiveView {
+    #[serde(flatten)]
+    info: unpack::ArchiveInfo,
+    /// free space where it will be unpacked
+    free: Option<u64>,
+    /// the folder is there already, from an earlier run
+    out_exists: bool,
+}
+
+#[derive(serde::Serialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+enum ListResult {
+    Ok(ArchiveView),
+    NeedPassword,
+    BadPassword,
+    Error { message: String },
+}
+
+fn free_space_at(dir: &std::path::Path) -> Option<u64> {
+    let mut p = dir.to_path_buf();
+    while !p.exists() {
+        p = p.parent()?.to_path_buf();
+    }
+    drives::drive_of(&p).map(|d| d.free)
+}
+
+/// Whether a path is an archive Bunkatsu can open (RAR, ZIP, 7z, or one of their parts).
+#[tauri::command]
+fn is_archive(path: PathBuf) -> bool {
+    path.is_file() && unpack::kind_of(&path).is_some()
+}
+
+#[tauri::command]
+async fn list_archive(path: PathBuf, password: Option<String>) -> ListResult {
+    tauri::async_runtime::spawn_blocking(move || match unpack::list(&path, password.as_deref()) {
+        Ok(info) => ListResult::Ok(ArchiveView { free: free_space_at(&info.out_dir), out_exists: info.out_dir.exists(), info }),
+        Err(unpack::Failure::NeedPassword) => ListResult::NeedPassword,
+        Err(unpack::Failure::BadPassword) => ListResult::BadPassword,
+        Err(e) => ListResult::Error { message: e.to_string() },
+    })
+    .await
+    .unwrap_or_else(|e| ListResult::Error { message: e.to_string() })
+}
+
+/// Unpack an archive's game files beside it. Events: unpack://progress, unpack://done (the files),
+/// unpack://failed ({state: cancelled | need_password | bad_password | error, message}).
+#[tauri::command]
+fn start_unpack(app: AppHandle, job: State<Unpacking>, path: PathBuf, password: Option<String>) -> Result<(), String> {
+    let mut slot = job.0.lock().unwrap();
+    if slot.is_some() {
+        return Err("An archive is already being unpacked.".into());
+    }
+    let ctl = Arc::new(unpack::Control::default());
+    *slot = Some(ctl.clone());
+    drop(slot);
+    std::thread::spawn(move || {
+        let result = unpack::list(&path, password.as_deref()).and_then(|info| {
+            if let Some(free) = free_space_at(&info.out_dir) {
+                // what's already there from an earlier run gets rewritten, so it doesn't count
+                if free < info.game_bytes + (64 << 20) {
+                    return Err(unpack::Failure::Error(format!(
+                        "Not enough space to unpack it next to the archive: it needs {:.1} GB, there are {:.1} GB free.",
+                        info.game_bytes as f64 / 1e9,
+                        free as f64 / 1e9
+                    )));
+                }
+            }
+            if info.game_bytes == 0 {
+                return Err(unpack::Failure::Error("There's no game file (.nsp, .xci, .nsz, .xcz, .nup) in this archive.".into()));
+            }
+            let mut last = Instant::now() - Duration::from_secs(1);
+            let files = unpack::extract(&info, password.as_deref(), &ctl, |p| {
+                if last.elapsed() >= Duration::from_millis(80) || p.done == p.total {
+                    last = Instant::now();
+                    let _ = app.emit("unpack://progress", p);
+                }
+            })?;
+            Ok((info.out_dir, files))
+        });
+        let state: State<Unpacking> = app.state();
+        *state.0.lock().unwrap() = None;
+        let fail = |state: &str, message: String| serde_json::json!({ "state": state, "message": message });
+        let _ = match result {
+            Ok((dir, files)) => app.emit("unpack://done", serde_json::json!({ "dir": dir, "files": files })),
+            Err(unpack::Failure::Cancelled) => app.emit("unpack://failed", fail("cancelled", "Stopped.".into())),
+            Err(unpack::Failure::NeedPassword) => app.emit("unpack://failed", fail("need_password", unpack::Failure::NeedPassword.to_string())),
+            Err(unpack::Failure::BadPassword) => app.emit("unpack://failed", fail("bad_password", unpack::Failure::BadPassword.to_string())),
+            Err(unpack::Failure::Error(e)) => app.emit("unpack://failed", fail("error", e)),
+        };
+    });
+    Ok(())
+}
+
+#[tauri::command]
+fn cancel_unpack(job: State<Unpacking>) {
+    if let Some(c) = job.0.lock().unwrap().as_ref() {
+        c.cancel.store(true, Ordering::Relaxed);
+    }
+}
+
+/// Delete a folder Bunkatsu unpacked into (only one with its marker inside).
+#[tauri::command]
+async fn remove_unpacked(dir: PathBuf) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || unpack::remove(&dir)).await.map_err(|e| e.to_string())?
+}
 
 #[derive(serde::Serialize)]
 struct FileInfo {
@@ -512,11 +623,13 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .manage(Job::default())
+        .manage(Unpacking::default())
         .manage(TitleDb::default())
         .invoke_handler(tauri::generate_handler![
             inspect_file, list_drives, dest_info, existing_split, start_split, cancel_split, skip_check,
             identify_game, titledb_info, refresh_titledb, cover_target, save_cover,
-            art_settings, save_art_settings, test_art, find_art, scan_card, lookup_title, update_base
+            art_settings, save_art_settings, test_art, find_art, scan_card, lookup_title, update_base,
+            is_archive, list_archive, start_unpack, cancel_unpack, remove_unpacked
         ])
         .run(tauri::generate_context!())
         .expect("error while running Bunkatsu");

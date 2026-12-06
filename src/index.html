@@ -32,10 +32,40 @@
 
     <div class="drop" id="drop">
       <svg class="ic big" aria-hidden="true"><use href="#i-file"/></svg>
-      <p><b>Drop a .nsp, .xci or .nsz here</b><span>or pick it from any folder on this computer. Several at once (a game, its update, its DLC) are done one after another.</span></p>
+      <p><b>Drop a .nsp, .xci or .nsz here, or a .rar, .zip or .7z</b><span>or pick it from any folder on this computer. Several at once (a game, its update, its DLC) are done one after another. An archive is unpacked first.</span></p>
       <button class="btn primary press" id="pickFile"><svg class="ic"><use href="#i-folderopen"/></svg><span>Choose files…</span></button>
     </div>
     <p class="alt" id="altPick"><button class="linkbtn" id="pickSplit">Or choose a game that's already split</button> (a folder with parts 00, 01…), to save just its cover.</p>
+
+    <div class="arc" id="arcBox" hidden>
+      <div class="picked">
+        <span class="pico t4"><svg class="ic"><use href="#i-archive"/></svg></span>
+        <div class="pmeta">
+          <b id="arcName"></b>
+          <span class="facts-inline" id="arcFacts"></span>
+          <span class="path" id="arcPath"></span>
+        </div>
+        <button class="btn press small" id="arcDrop"><svg class="ic"><use href="#i-x"/></svg><span>Leave it</span></button>
+      </div>
+      <ul class="arclist" id="arcList"></ul>
+      <label class="fld arcpw" id="arcPwRow" hidden><span id="arcPwLabel">Password</span><input id="arcPw" type="password" autocomplete="off" spellcheck="false"></label>
+      <p class="warn" id="arcNote" hidden></p>
+      <label class="toggle small" id="arcKeepRow">
+        <input type="checkbox" id="arcKeep">
+        <span class="knob" aria-hidden="true"></span>
+        <span class="tlabel"><b>Keep the unpacked files</b><span>Otherwise Bunkatsu deletes them once they're safely on the card. The archive itself is never touched.</span></span>
+      </label>
+      <div class="goline">
+        <button class="btn primary press" id="arcGo"><svg class="ic"><use href="#i-inbox"/></svg><span>Unpack</span></button>
+        <span class="why" id="arcWhy"></span>
+      </div>
+      <div class="progress" id="arcProg" hidden aria-live="polite">
+        <div class="ptitle"><b id="arcStage">Unpacking</b><span id="arcPct">0%</span></div>
+        <div class="bar-outer"><div class="bar-fill" id="arcFill"></div></div>
+        <p class="pstats" id="arcStats">Starting…</p>
+        <div class="actions"><button class="btn press" id="arcCancel"><svg class="ic"><use href="#i-x"/></svg><span>Stop</span></button></div>
+      </div>
+    </div>
 
     <div class="picked" id="srcCard" hidden>
       <span class="pico t2"><svg class="ic"><use href="#i-package"/></svg></span>
