@@ -92,6 +92,19 @@ async function showDump(path) {
   $("dChoices").hidden = true; $("dIntoRow").hidden = true; $("dKeepRow").hidden = true;
   $("dKeep").checked = store.get("dKeep") === "1";
   let info;
+  let roots = [];
+  try { roots = await invoke("find_dumps", { path }); } catch (e) {}
+  if (state.dump !== d) return;
+  if (roots.length > 1) {
+    // several games in that folder: the person picks one
+    $("dName").textContent = `${roots.length} dumped games in this folder`;
+    $("dFacts").innerHTML = "<span>choose the one to write</span>";
+    $("dNote").hidden = false; $("dNote").className = "warn";
+    $("dNote").innerHTML = `${icon("folder")}<span class="dpick">${roots.map((r, k) => `<button class="linkbtn" data-k="${k}">${esc(r.replace(path, "").replace(/^[\\/]/, "") || r)}</button>`).join("<br>")}</span>`;
+    $("dNote").querySelectorAll("button[data-k]").forEach((b) => b.addEventListener("click", () => showDump(roots[+b.dataset.k])));
+    return;
+  }
+  if (roots.length === 1) path = roots[0];
   try { info = await invoke("inspect_dump", { path }); } catch (e) { d.error = String(e); }
   if (state.dump !== d) return;
   if (!info && !d.error) d.error = "That folder isn't a dumped game (exefs/ with main and main.npdm, and romfs/).";

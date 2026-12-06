@@ -51,31 +51,55 @@ fn is_root(dir: &Path) -> bool {
     code && files
 }
 
-/// The dump folder for a path: the folder itself, or the one dump folder inside it (two levels at
-/// most, as in "FEFW ROM/131072/").
-pub fn find_root(path: &Path) -> Option<PathBuf> {
-    if !path.is_dir() {
-        return None;
-    }
-    if is_root(path) {
-        return Some(path.to_path_buf());
-    }
+/// How deep inside a chosen folder dumps are looked for ("MyDumps/Game/FEFW ROM/131072" is 3).
+const DEPTH: usize = 4;
+
+/// Every dumped game in a folder: the folder itself if it is one, else the dumps inside it, up to
+/// [`DEPTH`] levels down. A dump's own exefs/ and romfs/ are never walked into (a big game has
+/// tens of thousands of folders), nor hidden folders, and the walk gives up after enough folders.
+pub fn find_roots(path: &Path) -> Vec<PathBuf> {
     let mut found = Vec::new();
-    for e in fs::read_dir(path).ok()?.flatten() {
-        let p = e.path();
-        if !p.is_dir() {
-            continue;
-        }
-        if is_root(&p) {
-            found.push(p);
-        } else if let Ok(rd) = fs::read_dir(&p) {
-            found.extend(rd.flatten().map(|e| e.path()).filter(|q| q.is_dir() && is_root(q)));
-        }
-        if found.len() > 1 {
-            return None; // several games: let the person pick one
-        }
+    if !path.is_dir() {
+        return found;
     }
-    found.pop()
+    let mut level = vec![path.to_path_buf()];
+    let mut seen = 0usize;
+    for _ in 0..=DEPTH {
+        let mut next = Vec::new();
+        for dir in level {
+            if is_root(&dir) {
+                found.push(dir);
+                continue;
+            }
+            let Ok(rd) = fs::read_dir(&dir) else { continue };
+            for e in rd.flatten() {
+                let name = e.file_name();
+                let n = name.to_string_lossy();
+                if n.starts_with('.') || n.eq_ignore_ascii_case("romfs") || n.eq_ignore_ascii_case("exefs") {
+                    continue;
+                }
+                if e.file_type().is_ok_and(|t| t.is_dir()) || e.path().is_dir() {
+                    next.push(e.path());
+                    seen += 1;
+                }
+            }
+            if seen > 5000 {
+                break;
+            }
+        }
+        if next.is_empty() || seen > 5000 {
+            break;
+        }
+        level = next;
+    }
+    found.sort();
+    found
+}
+
+/// The one dumped game for a path (see [`find_roots`]); `None` when there's none or several.
+pub fn find_root(path: &Path) -> Option<PathBuf> {
+    let mut all = find_roots(path);
+    if all.len() == 1 { all.pop() } else { None }
 }
 
 /// The program id in a main.npdm (META header → ACI0 → program id).
@@ -576,6 +600,13 @@ mod tests {
         assert_eq!(info.romfs_files, 3);
         assert_eq!(info.biggest, 70_000);
         assert!(inspect(d.path()).is_ok(), "two levels up still finds the one dump");
+        // three levels up (MyDumps/Game/FEFW ROM/131072), and a second game beside it
+        let mine = d.path().join("MyDumps");
+        let g1 = dump(&mine.join("Fire-Emblem"));
+        assert_eq!(find_roots(&mine), vec![g1.clone()]);
+        let g2 = dump(&mine.join("Other"));
+        assert_eq!(find_roots(&mine), vec![g1, g2]);
+        assert!(find_root(&mine).is_none(), "several: the person picks");
         assert!(inspect(&root.join("romfs")).is_err());
     }
 
@@ -675,5 +706,17 @@ mod tests {
         let j = job(&root, &games, Mode::Pack, &d.path().join("work"));
         assert!(matches!(run(&j, &ctl, |_| {}), Err(Failure::Cancelled)));
         assert!(!d.path().join("work").join(&j.name).join("romfs.bin").exists());
+    }
+}
+
+#[cfg(test)]
+mod real {
+    /// BUNKATSU_DUMP_PATHS="a:b:c" cargo test real_find_root -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn real_find_root() {
+        for p in std::env::var("BUNKATSU_DUMP_PATHS").unwrap().split(':') {
+            println!("{p} -> {:?}", super::find_root(std::path::Path::new(p)));
+        }
     }
 }

@@ -27,7 +27,13 @@ struct Dumping(Mutex<Option<Arc<splitter::Control>>>);
 /// Whether a path is (or holds) a dumped game's folder; quick, before the full look.
 #[tauri::command]
 async fn is_dump(path: PathBuf) -> Result<bool, String> {
-    off_main(move || dump::find_root(&path).is_some()).await
+    off_main(move || !dump::find_roots(&path).is_empty()).await
+}
+
+/// The dumped games in a folder (it, or up to 4 levels inside it).
+#[tauri::command]
+async fn find_dumps(path: PathBuf) -> Result<Vec<PathBuf>, String> {
+    off_main(move || dump::find_roots(&path)).await
 }
 
 /// A dumped game's folder (exefs/ + romfs/), or nothing when the path isn't one.
@@ -250,7 +256,7 @@ fn inspect_file_now(path: PathBuf) -> Result<FileInfo, String> {
     let meta = std::fs::metadata(&path).map_err(|e| format!("Can't open that file: {e}"))?;
     if meta.is_dir() {
         if !game::is_split_folder(&path) {
-            return Err("That's a folder. Choose a single file, like a .nsp or .xci, or a folder that's already split (parts 00, 01…).".into());
+            return Err("Nothing Bunkatsu can use was found in that folder. It looks for a game you dumped yourself (its exefs and romfs folders, up to 4 folders deep) or a game that's already split (parts 00, 01…). For a .nsp, .xci or archive, choose the file itself.".into());
         }
         // already split: count the parts and their size, nothing to split
         let mut parts = 0u32;
@@ -772,7 +778,7 @@ pub fn run() {
             identify_game, titledb_info, refresh_titledb, cover_target, save_cover,
             art_settings, save_art_settings, test_art, find_art, scan_card, lookup_title, update_base,
             is_archive, list_archive, start_unpack, cancel_unpack, remove_unpacked,
-            is_dump, inspect_dump, start_dump, cancel_dump, skip_dump_check
+            is_dump, find_dumps, inspect_dump, start_dump, cancel_dump, skip_dump_check
         ])
         .run(tauri::generate_context!())
         .expect("error while running Bunkatsu");
