@@ -29,6 +29,20 @@ Runs on Windows, macOS and Linux.
   missing when one isn't there, and stops on a damaged archive instead of putting a damaged game on
   the card (all three formats carry a checksum of every file). It needs free space next to the
   archive for the game files, and checks that first.
+- **Your own dumps (exefs + romfs).** Drop a game dumped as folders (`exefs/` with `main` and
+  `main.npdm`, and `romfs/`, even inside a version folder such as `131072/`). Bunkatsu reads its
+  title id from `main.npdm`, names it from the game list, and writes it to the card as an nx2-flow
+  game folder, `games/<Name> [<title id>]/`, then adds its cover. Two ways:
+  - **Pack into romfs.bin** (the default): the `romfs/` folder is packed on the computer into one
+    standard RomFS image, then written like any big file, in checked parts of 4 GB
+    (`romfs.bin/00, 01…`). nx2-flow serves a `romfs.bin` whole, which a game of many thousands of
+    files needs to start with all of them. The image is deleted afterwards unless you keep it
+    (kept, writing the game to another card skips the packing). nx2-flow notes that it hasn't
+    tried `romfs.bin` in parts on a FAT32 card yet.
+  - **Copy the romfs folder as it is**: every file written and checked one by one. No image to
+    build, but far slower for a big game, and it can't hold a file of 4 GB or more on FAT32.
+
+  The RomFS builder makes byte-for-byte the same image as Atmosphère's own tool for the same files.
 - **Small files too.** A file under 4 GB goes on the card as it is, in one piece: *Copy it* copies
   it with the same read-back check, and checks or repairs a copy that's already there.
 - **Archive bit set automatically** when the destination is a FAT32 drive, on all three systems.

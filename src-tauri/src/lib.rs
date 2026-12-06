@@ -2,8 +2,10 @@ mod archive;
 mod artwork;
 mod covers;
 mod drives;
+mod dump;
 mod game;
 mod splitter;
+mod romfs;
 mod titledb;
 mod unpack;
 
@@ -18,6 +20,100 @@ struct Job(Mutex<Option<Arc<splitter::Control>>>);
 
 #[derive(Default)]
 struct Unpacking(Mutex<Option<Arc<unpack::Control>>>);
+
+#[derive(Default)]
+struct Dumping(Mutex<Option<Arc<splitter::Control>>>);
+
+/// Whether a path is (or holds) a dumped game's folder; quick, before the full look.
+#[tauri::command]
+async fn is_dump(path: PathBuf) -> Result<bool, String> {
+    off_main(move || dump::find_root(&path).is_some()).await
+}
+
+/// A dumped game's folder (exefs/ + romfs/), or nothing when the path isn't one.
+#[tauri::command]
+async fn inspect_dump(path: PathBuf) -> Result<Option<dump::DumpInfo>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        if dump::find_root(&path).is_none() {
+            return Ok(None);
+        }
+        dump::inspect(&path).map(Some)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Write a dumped game to the card as an nx2-flow game folder, `games/<name>/`.
+/// Events: dump://progress, dump://done (the outcome), dump://failed ({state, message}).
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+fn start_dump(
+    app: AppHandle,
+    job: State<Dumping>,
+    root: PathBuf,
+    dest: PathBuf,
+    name: String,
+    mode: dump::Mode,
+    into: Option<PathBuf>,
+    keep: bool,
+    verify: bool,
+) -> Result<(), String> {
+    let name = dump::safe_name(&name);
+    if name.is_empty() {
+        return Err("The game folder needs a name.".into());
+    }
+    let mut slot = job.0.lock().unwrap();
+    if slot.is_some() {
+        return Err("A game is already being written.".into());
+    }
+    let ctl = Arc::new(splitter::Control::default());
+    *slot = Some(ctl.clone());
+    drop(slot);
+    std::thread::spawn(move || {
+        let drive = drives::drive_of(&dest);
+        let job = dump::Job {
+            root,
+            games: dest,
+            name,
+            mode,
+            work: into,
+            keep,
+            verify,
+            fat: drive.as_ref().is_some_and(|d| d.fat),
+            free: drive.map(|d| d.free),
+            state_dir: jobs_dir(&app),
+        };
+        let mut last = Instant::now() - Duration::from_secs(1);
+        let result = dump::run(&job, &ctl, |p| {
+            if last.elapsed() >= Duration::from_millis(100) || p.done == p.total {
+                last = Instant::now();
+                let _ = app.emit("dump://progress", p);
+            }
+        });
+        let state: State<Dumping> = app.state();
+        *state.0.lock().unwrap() = None;
+        let _ = match result {
+            Ok(o) => app.emit("dump://done", o),
+            Err(splitter::Failure::Cancelled) => app.emit("dump://failed", serde_json::json!({ "state": "cancelled", "message": "Stopped." })),
+            Err(splitter::Failure::Error(e)) => app.emit("dump://failed", serde_json::json!({ "state": "error", "message": e })),
+        };
+    });
+    Ok(())
+}
+
+#[tauri::command]
+fn cancel_dump(job: State<Dumping>) {
+    if let Some(c) = job.0.lock().unwrap().as_ref() {
+        c.cancel.store(true, Ordering::Relaxed);
+    }
+}
+
+#[tauri::command]
+fn skip_dump_check(job: State<Dumping>) {
+    if let Some(c) = job.0.lock().unwrap().as_ref() {
+        c.skip_check.store(true, Ordering::Relaxed);
+    }
+}
 
 #[derive(serde::Serialize)]
 struct ArchiveView {
@@ -38,7 +134,7 @@ enum ListResult {
     Error { message: String },
 }
 
-fn free_space_at(dir: &std::path::Path) -> Option<u64> {
+pub(crate) fn free_space_at(dir: &std::path::Path) -> Option<u64> {
     let mut p = dir.to_path_buf();
     while !p.exists() {
         p = p.parent()?.to_path_buf();
@@ -669,12 +765,14 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .manage(Job::default())
         .manage(Unpacking::default())
+        .manage(Dumping::default())
         .manage(TitleDb::default())
         .invoke_handler(tauri::generate_handler![
             inspect_file, list_drives, dest_info, existing_split, start_split, cancel_split, skip_check,
             identify_game, titledb_info, refresh_titledb, cover_target, save_cover,
             art_settings, save_art_settings, test_art, find_art, scan_card, lookup_title, update_base,
-            is_archive, list_archive, start_unpack, cancel_unpack, remove_unpacked
+            is_archive, list_archive, start_unpack, cancel_unpack, remove_unpacked,
+            is_dump, inspect_dump, start_dump, cancel_dump, skip_dump_check
         ])
         .run(tauri::generate_context!())
         .expect("error while running Bunkatsu");

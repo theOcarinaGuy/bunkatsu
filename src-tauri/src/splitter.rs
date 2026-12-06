@@ -138,6 +138,7 @@ fn part_len(i: u32, size: u64, part: u64) -> u64 {
     part.min(size - i as u64 * part)
 }
 
+#[derive(Debug)]
 pub enum Failure {
     Cancelled,
     Error(String),
@@ -681,14 +682,14 @@ fn card_error(e: std::io::Error, i: u32, whole: bool) -> Failure {
 
 /// On Linux, evict a file from the page cache so the check really reads the card.
 #[cfg(target_os = "linux")]
-fn drop_cache(f: &File) {
+pub(crate) fn drop_cache(f: &File) {
     use std::os::unix::io::AsRawFd;
     unsafe {
         libc::posix_fadvise(f.as_raw_fd(), 0, 0, libc::POSIX_FADV_DONTNEED);
     }
 }
 #[cfg(not(target_os = "linux"))]
-fn drop_cache(_f: &File) {}
+pub(crate) fn drop_cache(_f: &File) {}
 
 /// Steady write-back to the card, so progress follows the card's real speed.
 /// One run is always in flight while the next is being read, so the source and the

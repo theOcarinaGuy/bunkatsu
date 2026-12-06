@@ -34,7 +34,7 @@
       <p><b>Drop a .nsp, .xci or .nsz here, or a .rar, .zip or .7z</b><span>or pick it from any folder on this computer. Several at once (a game, its update, its DLC) are done one after another. An archive is unpacked first.</span></p>
       <button class="btn primary press" id="pickFile"><svg class="ic"><use href="#i-folderopen"/></svg><span>Choose files…</span></button>
     </div>
-    <p class="alt" id="altPick"><button class="linkbtn" id="pickSplit">Or choose a game that's already split</button> (a folder with parts 00, 01…), to save just its cover.</p>
+    <p class="alt" id="altPick"><button class="linkbtn" id="pickSplit">Or choose a folder</button>: your own dump of a game (its exefs and romfs folders), or a game that's already split (parts 00, 01…), to save just its cover.</p>
 
     <div class="arc" id="arcBox" hidden>
       <div class="picked">
@@ -71,6 +71,52 @@
         <div class="bar-outer"><div class="bar-fill" id="arcFill"></div></div>
         <p class="pstats" id="arcStats">Starting…</p>
         <div class="actions"><button class="btn press" id="arcCancel"><svg class="ic"><use href="#i-x"/></svg><span>Stop</span></button></div>
+      </div>
+    </div>
+
+    <div class="arc dumpbox" id="dumpBox" hidden>
+      <div class="picked">
+        <span class="pico t3" id="dIconBox"><img id="dIcon" alt="" hidden><svg class="ic" id="dIconFb"><use href="#i-cpu"/></svg></span>
+        <div class="pmeta">
+          <b id="dName"></b>
+          <span class="facts-inline" id="dFacts"></span>
+          <span class="path" id="dPath"></span>
+        </div>
+        <button class="btn press small" id="dDrop"><svg class="ic"><use href="#i-x"/></svg><span>Leave it</span></button>
+      </div>
+      <div class="choices" id="dChoices" role="radiogroup" aria-label="How its files go on the card">
+        <label class="choice"><input type="radio" name="dmode" value="pack" checked>
+          <span><b>Pack its files into romfs.bin</b> <span class="pill">recommended</span><span class="sub" id="dPackText"></span></span></label>
+        <label class="choice" id="dFolderChoice"><input type="radio" name="dmode" value="folder">
+          <span><b>Copy the romfs folder as it is</b><span class="sub" id="dFolderText"></span></span></label>
+      </div>
+      <div class="arcinto" id="dIntoRow">
+        <span class="intolabel">Pack it in</span>
+        <span class="path" id="dInto"></span>
+        <span class="intobtns">
+          <button class="btn press small" id="dIntoPick"><svg class="ic"><use href="#i-folderopen"/></svg><span>Change…</span></button>
+          <button class="linkbtn" id="dIntoReset" hidden>Next to the dump</button>
+        </span>
+      </div>
+      <label class="toggle small" id="dKeepRow">
+        <input type="checkbox" id="dKeep">
+        <span class="knob" aria-hidden="true"></span>
+        <span class="tlabel"><b>Keep the packed romfs.bin</b><span>Otherwise it's deleted once it's on the card. Kept, writing the game again (to another card) skips the packing.</span></span>
+      </label>
+      <label class="fld dfolder"><span>Its folder on the card</span><input id="dFolder" autocomplete="off" spellcheck="false"></label>
+      <p class="warn" id="dNote" hidden></p>
+      <div class="goline">
+        <button class="btn primary press" id="dGo"><svg class="ic"><use href="#i-sd"/></svg><span>Write it to the card</span></button>
+        <span class="why" id="dWhy"></span>
+      </div>
+      <div class="progress" id="dProg" hidden aria-live="polite">
+        <div class="ptitle"><b id="dStage">Starting</b><span id="dPct">0%</span></div>
+        <div class="bar-outer"><div class="bar-fill" id="dFill"></div></div>
+        <p class="pstats" id="dStats">Starting…</p>
+        <div class="actions">
+          <button class="btn press" id="dCancel"><svg class="ic"><use href="#i-x"/></svg><span>Stop</span></button>
+          <button class="btn press" id="dSkip" hidden><svg class="ic"><use href="#i-clock"/></svg><span>Skip checks</span></button>
+        </div>
       </div>
     </div>
 

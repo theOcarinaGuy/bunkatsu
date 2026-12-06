@@ -198,11 +198,16 @@ fn archive_stem(first: &Path) -> String {
 /// written into: the next free "Name (2)", "Name (3)"… is used instead.
 fn out_dir_for(first: &Path, into: Option<&Path>) -> PathBuf {
     let parent = into.map(Path::to_path_buf).unwrap_or_else(|| first.parent().unwrap_or(Path::new(".")).to_path_buf());
-    let stem = archive_stem(first);
-    let mut dir = parent.join(&stem);
+    own_folder(&parent, &archive_stem(first))
+}
+
+/// A folder called `name` in `parent` that Bunkatsu may write into: that one if it is free or
+/// Bunkatsu's own (it holds the marker), else the next free "name (2)", "name (3)"…
+pub(crate) fn own_folder(parent: &Path, name: &str) -> PathBuf {
+    let mut dir = parent.join(name);
     let mut n = 2;
     while dir.exists() && !dir.join(MARKER).is_file() {
-        dir = parent.join(format!("{stem} ({n})"));
+        dir = parent.join(format!("{name} ({n})"));
         n += 1;
     }
     dir

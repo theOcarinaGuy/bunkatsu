@@ -13,7 +13,8 @@ const store = {
 
 const state = { file: null, dest: null, drives: [], running: false, outDir: null, startedAt: 0, speed: 0, lastDone: 0, lastT: 0,
   queue: [], queueRun: false, stopQueue: false, waiter: null,
-  arcs: [], arc: null, unpacking: false, unpacked: [] };
+  arcs: [], arc: null, unpacking: false, unpacked: [],
+  dump: null, dumping: false };
 
 /* ---------- formatting ---------- */
 function size(bytes) {
@@ -70,8 +71,176 @@ async function chooseSplitFolder() {
     multiple: false,
     defaultPath: state.dest?.path || store.get("srcDir") || undefined,
   });
-  if (picked) { state.queue = []; renderQueue(); await setFile(picked); }
+  if (!picked) return;
+  if (await invoke("is_dump", { path: picked })) return showDump(picked);
+  state.queue = []; renderQueue(); await setFile(picked);
 }
+
+/* ---------- a dumped game: exefs/ + romfs/, written as an nx2-flow game folder ---------- */
+
+async function showDump(path) {
+  if (state.dumping) return toast("A game is being written already.", true);
+  const d = { path, info: null, name: null, error: null, result: null };
+  state.dump = d;
+  $("drop").hidden = true; $("altPick").hidden = true;
+  $("dumpBox").hidden = false;
+  $("dName").textContent = "Reading the dump…";
+  $("dFacts").innerHTML = "<span>counting its files (a big game has hundreds of thousands)</span>";
+  $("dPath").textContent = path;
+  $("dIcon").hidden = true; $("dIconFb").style.display = "";
+  $("dNote").hidden = true; $("dProg").hidden = true; $("dGo").disabled = true;
+  $("dChoices").hidden = true; $("dIntoRow").hidden = true; $("dKeepRow").hidden = true;
+  $("dKeep").checked = store.get("dKeep") === "1";
+  let info;
+  try { info = await invoke("inspect_dump", { path }); } catch (e) { d.error = String(e); }
+  if (state.dump !== d) return;
+  if (!info && !d.error) d.error = "That folder isn't a dumped game (exefs/ with main and main.npdm, and romfs/).";
+  d.info = info;
+  if (info) {
+    try {
+      const t = await invoke("lookup_title", { id: info.base });
+      d.name = t.name || null;
+      if (t.icon) { $("dIcon").src = t.icon; $("dIcon").hidden = false; $("dIconFb").style.display = "none"; }
+      d.iconUrl = t.icon_url || null;
+    } catch (e) {}
+    const name = d.name || info.folder_name || "Game";
+    $("dFolder").value = `${name.replace(/[<>:"/\\|?*]/g, " ").replace(/\s+/g, " ").trim()} [${info.title_id}]`;
+  }
+  renderDump();
+}
+
+function dumpMode() { return document.querySelector("input[name=dmode]:checked")?.value || "pack"; }
+
+function renderDump() {
+  const d = state.dump;
+  if (!d) return;
+  const i = d.info;
+  $("addLine").hidden = true;
+  if (!i) {
+    $("dName").textContent = "Not a dumped game";
+    $("dFacts").innerHTML = "";
+    $("dNote").hidden = false; $("dNote").className = "warn bad";
+    $("dNote").innerHTML = `${icon("alert")}<span>${esc(d.error || "")}</span>`;
+    $("dGo").disabled = true;
+    return;
+  }
+  const fat = !!state.dest?.drive?.fat;
+  const parts = Math.max(1, Math.ceil(i.image_size / 0xFFFF0000));
+  $("dName").textContent = d.name || i.folder_name;
+  $("dFacts").innerHTML = [`<code class="code">${esc(i.title_id)}</code>`, i.version != null ? `<span>v${i.version}</span>` : "",
+    `<span>${i.romfs_files.toLocaleString()} files</span>`, `<span>${size(i.romfs_bytes + i.exefs_bytes)}</span>`,
+    d.name ? "" : `<span>not in the game list: name from the folder</span>`].join("");
+  const image = i.romfs === "image";
+  $("dChoices").hidden = image;
+  const tooBig = fat && i.biggest >= 0xFFFFFFFF;
+  $("dFolderChoice").classList.toggle("off", tooBig);
+  document.querySelector("input[name=dmode][value=folder]").disabled = tooBig || state.dumping;
+  document.querySelector("input[name=dmode][value=pack]").disabled = state.dumping;
+  if (tooBig && dumpMode() === "folder") document.querySelector("input[name=dmode][value=pack]").checked = true;
+  $("dPackText").textContent = `One ${size(i.image_size)} image${parts > 1 ? `, written in ${parts} parts of 4 GB` : ""}, each checked. nx2-flow serves it whole, which a game of ${i.romfs_files.toLocaleString()} files needs to start with all of them. It's built on this computer first. nx2-flow hasn't tried parts on a FAT32 card yet.`;
+  $("dFolderText").textContent = tooBig
+    ? `Not on this card: ${i.biggest_name} is ${size(i.biggest)}, and FAT32 takes no file of 4 GB or more.`
+    : `${i.romfs_files.toLocaleString()} files written one by one, each checked: much slower for this many. nx2-flow lays them over the title's files one by one, which a game this big may not start with.`;
+  const pack = !image && dumpMode() === "pack";
+  $("dIntoRow").hidden = !pack; $("dKeepRow").hidden = !pack;
+  const into = store.get("arcInto");
+  $("dInto").textContent = into || (i.root.replace(/[\\/][^\\/]*$/, "") || i.root);
+  $("dIntoReset").hidden = !into;
+  $("dIntoPick").disabled = state.dumping;
+
+  let msg = d.result, tone = d.resultTone || "ok";
+  if (!msg) {
+    const dest = state.dest;
+    const need = i.exefs_bytes + (pack || image ? i.image_size : i.romfs_bytes);
+    if (!dest) { msg = "Choose the card in step 2: its nx2-flow/games folder."; tone = "bad"; }
+    else if (dest.drive?.free != null && dest.drive.free < need) { msg = `Not enough space on the card: it needs ${size(need)}, there are ${size(dest.drive.free)} free.`; tone = "bad"; }
+    else if (!$("dFolder").value.trim()) { msg = "Give its folder on the card a name."; tone = "bad"; }
+    else {
+      const inGames = lastSegment(dest.path).toLowerCase() === "games";
+      msg = `Goes to ${join(dest.path, $("dFolder").value.trim())}: exefs/ and ${pack || image ? `romfs.bin${parts > 1 ? ` (${parts} parts)` : ""}` : "romfs/"}.` +
+        (inGames ? "" : " nx2-flow only lists games in nx2-flow/games, so that is usually the folder to choose.");
+      tone = inGames ? "ok" : "";
+    }
+  }
+  $("dNote").hidden = false;
+  $("dNote").className = `warn ${tone}`;
+  $("dNote").innerHTML = `${icon(tone === "ok" ? "check" : "alert")}<span>${esc(msg)}</span>`;
+  $("dGo").disabled = state.dumping || state.running || state.unpacking || !state.dest || (tone === "bad" && !d.result);
+  $("dGo").querySelector("span").textContent = d.result && d.resultTone === "ok" ? "Write it again" : "Write it to the card";
+  $("dWhy").textContent = state.running ? "After the file being written now." : "";
+}
+
+async function goDump() {
+  const d = state.dump;
+  if (!d?.info || state.dumping || !state.dest) return;
+  store.set("dKeep", $("dKeep").checked ? "1" : "0");
+  d.result = null;
+  state.dumping = true; d.startedAt = performance.now(); d.lastStage = null;
+  $("dProg").hidden = false; $("dGo").disabled = true; $("dDrop").disabled = true; $("dFolder").disabled = true;
+  $("dSkip").hidden = !$("verify").checked; $("dSkip").disabled = false;
+  $("dFill").style.width = "0%"; $("dPct").textContent = "0%"; $("dStats").textContent = "Starting…";
+  $("dStage").textContent = dumpMode() === "pack" && d.info.romfs === "folder" ? "Packing romfs.bin" : "Writing to the card";
+  update();
+  try {
+    await invoke("start_dump", { root: d.info.root, dest: state.dest.path, name: $("dFolder").value.trim(),
+      mode: d.info.romfs === "image" ? "pack" : dumpMode(), into: store.get("arcInto") || null, keep: $("dKeep").checked, verify: $("verify").checked });
+  } catch (e) { dumpEnded(); d.result = String(e); d.resultTone = "bad"; renderDump(); }
+}
+
+function dumpEnded() {
+  state.dumping = false;
+  $("dProg").hidden = true; $("dDrop").disabled = false; $("dFolder").disabled = false;
+  update();
+}
+
+listen("dump://progress", ({ payload: p }) => {
+  const d = state.dump;
+  if (!d) return;
+  if (d.lastStage !== p.stage + p.step) { d.lastStage = p.stage + p.step; d.stageAt = performance.now(); d.stageFrom = p.done; }
+  const pct = p.total ? Math.floor((p.done / p.total) * 100) : 0;
+  $("dFill").style.width = pct + "%"; $("dPct").textContent = pct + "%";
+  $("dProg").classList.toggle("verify", p.stage === "check");
+  const step = p.steps > 1 ? ` · step ${p.step} of ${p.steps}` : "";
+  $("dStage").textContent = (p.stage === "pack" ? "Packing romfs.bin on this computer" : p.stage === "write" ? "Writing to the card" : "Checking the card") + step;
+  const secs = (performance.now() - d.stageAt) / 1000;
+  const speed = secs > 2 ? (p.done - d.stageFrom) / secs : 0;
+  const what = p.name ? ` · ${p.name.split("/").pop()}` : "";
+  $("dStats").textContent = `${size(p.done)} of ${size(p.total)}` + (speed > 0 ? ` · ${duration((p.total - p.done) / speed)} left in this step` : "") + what;
+});
+
+listen("dump://done", async ({ payload: o }) => {
+  const d = state.dump;
+  dumpEnded();
+  if (!d) return;
+  const files = o.mode === "pack" ? `exefs/ and romfs.bin${o.parts > 1 ? ` in ${o.parts} parts` : ""}` : `exefs/ and romfs/ (${o.files.toLocaleString()} files)`;
+  let msg = `Done. “${lastSegment(o.game_dir)}” is on the card: ${files}` + (o.verified ? ", every byte read back and matching." : ".");
+  if (o.reused_image) msg += " The romfs.bin packed last time was used again.";
+  if (o.kept_image) msg += ` The packed romfs.bin is kept at ${o.kept_image}.`;
+  if (o.archive?.state === "failed") msg += ` ${o.archive.message}`;
+  // its cover, for nx2-flow's shelf
+  try {
+    const c = await invoke("cover_target", { dest: state.dest.path, titleId: d.info.base });
+    if (c.nx2flow && !c.existing) {
+      let url = null;
+      try { const art = await invoke("find_art", { name: d.name || d.info.folder_name }); url = (art.choices || []).find((a) => a.kind === "front")?.url || null; } catch (e) {}
+      url = url || d.iconUrl;
+      if (url) { await invoke("save_cover", { dest: state.dest.path, titleId: d.info.base, url, kind: "front" }); msg += " Its cover was added to nx2-flow."; }
+    } else if (c.existing) msg += " nx2-flow already had its cover.";
+  } catch (e) { msg += ` The cover wasn't added: ${e}`; }
+  d.result = msg; d.resultTone = "ok";
+  renderDump();
+  toast(`${lastSegment(o.game_dir)} is on the card.`);
+  refreshDrives(false);
+});
+
+listen("dump://failed", ({ payload: f }) => {
+  const d = state.dump;
+  dumpEnded();
+  if (!d) return;
+  d.result = f.state === "cancelled" ? "Stopped. What's already on the card is checked and kept when you write it again." : f.message;
+  d.resultTone = f.state === "cancelled" ? "" : "bad";
+  renderDump();
+});
 
 /* ---------- the queue: several files, done one after another ---------- */
 const KIND_ORDER = { base: 0, update: 1, dlc: 2 };
@@ -82,6 +251,9 @@ async function addFiles(paths) {
   // archives are listed and unpacked first; their game files join the queue afterwards
   const plain = [];
   for (const path of paths) {
+    let dumped = false;
+    try { dumped = await invoke("is_dump", { path }); } catch (e) {}
+    if (dumped) { showDump(path); continue; }
     let arc = false;
     try { arc = await invoke("is_archive", { path }); } catch (e) {}
     if (arc) state.arcs.push(path); else plain.push(path);
@@ -260,7 +432,7 @@ function renderArchive() {
   $("arcNote").className = `warn ${tone}`;
   $("arcNote").innerHTML = warn ? `${icon(tone === "ok" ? "check" : "alert")}<span>${esc(warn)}</span>` : "";
   const blocked = !i ? !a.needPw : tone !== "ok";
-  $("arcGo").disabled = blocked || state.running || state.unpacking || (a.needPw && !$("arcPw").value);
+  $("arcGo").disabled = blocked || state.running || state.unpacking || state.dumping || (a.needPw && !$("arcPw").value);
   $("arcWhy").textContent = state.running ? "After the file being written now." : state.arcs.length ? `${state.arcs.length} more archive${state.arcs.length === 1 ? "" : "s"} after this one.` : "";
   $("arcGo").querySelector("span").textContent = !i && a.needPw ? "Open it" : "Unpack";
 }
@@ -338,7 +510,7 @@ async function tidyUnpacked() {
 }
 
 function showDropIfEmpty() {
-  if (state.file || state.arc) return;
+  if (state.file || state.arc || state.dump) return;
   $("drop").hidden = false; $("altPick").hidden = false;
 }
 
@@ -796,7 +968,8 @@ function update() {
     `<p class="warn ${k}">${icon(k === "ok" ? "check" : "alert")}<span>${esc(m)}` +
     (act ? `<br><button class="btn press small fix" data-go="${esc(act.go)}">${icon("folderopen")}<span>${esc(act.label)}</span></button>` : "") +
     `</span></p>`).join("");
-  $("go").disabled = !!p.block || state.running || state.unpacking;
+  $("go").disabled = !!p.block || state.running || state.unpacking || state.dumping;
+  if (state.dump && !state.dumping) renderDump();
   if (state.arc && !state.unpacking) renderArchive();
   const whole = !!state.file && !state.file.needs_split;
   $("go").querySelector("span").textContent = !p.ex?.exists ? (whole ? "Copy it" : "Split it")
@@ -805,7 +978,7 @@ function update() {
   checkUpdateBase();
   const many = state.queue.length >= 2;
   $("goAll").hidden = !many || state.running;
-  $("goAll").disabled = !state.dest || state.running || state.unpacking;
+  $("goAll").disabled = !state.dest || state.running || state.unpacking || state.dumping;
   $("goAll").querySelector("span").textContent = `Do all ${state.queue.filter((q) => q.status !== "done").length}`;
   $("clear").hidden = (!state.file && !state.dest) || state.running;
   $("why").textContent = p.block || (state.unpacking ? "After the archive is unpacked." : "Ready when you are.");
@@ -1019,6 +1192,19 @@ $("arcIntoPick").addEventListener("click", async () => {
   listArchive();
 });
 $("arcIntoReset").addEventListener("click", () => { store.set("arcInto", ""); listArchive(); });
+$("dGo").addEventListener("click", goDump);
+$("dCancel").addEventListener("click", () => invoke("cancel_dump"));
+$("dSkip").addEventListener("click", () => { invoke("skip_dump_check"); $("dSkip").disabled = true; });
+$("dFolder").addEventListener("input", () => { if (state.dump) { state.dump.result = null; renderDump(); } });
+document.querySelectorAll("input[name=dmode]").forEach((r) => r.addEventListener("change", () => { if (state.dump) { state.dump.result = null; renderDump(); } }));
+$("dDrop").addEventListener("click", () => { if (state.dumping) return; state.dump = null; $("dumpBox").hidden = true; showDropIfEmpty(); renderQueue(); });
+$("dIntoPick").addEventListener("click", async () => {
+  const picked = await T.dialog.open({ title: "Pack romfs.bin in which folder?", directory: true, multiple: false, defaultPath: store.get("arcInto") || undefined });
+  if (!picked) return;
+  store.set("arcInto", Array.isArray(picked) ? picked[0] : picked);
+  renderDump();
+});
+$("dIntoReset").addEventListener("click", () => { store.set("arcInto", ""); renderDump(); });
 $("arcPw").addEventListener("keydown", (e) => { if (e.key === "Enter" && !$("arcGo").disabled) unpackArchive(); });
 $("arcDrop").addEventListener("click", () => { if (state.unpacking) return; state.arc = null; $("arcBox").hidden = true; nextArchive(); });
 $("goAll").addEventListener("click", goAll);
@@ -1085,7 +1271,8 @@ $("again").addEventListener("click", () => {
   resetResult(); update();
 });
 function clearAll() {
-  if (state.running || state.unpacking) return;
+  if (state.running || state.unpacking || state.dumping) return;
+  state.dump = null; $("dumpBox").hidden = true;
   state.file = null; state.queue = []; renderQueue();
   state.arc = null; state.arcs = []; $("arcBox").hidden = true;
   state.dest = null;
