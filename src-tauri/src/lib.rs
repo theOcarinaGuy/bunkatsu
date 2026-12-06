@@ -7,13 +7,13 @@ mod splitter;
 mod titledb;
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 #[derive(Default)]
-struct Job(Mutex<Option<Arc<AtomicBool>>>);
+struct Job(Mutex<Option<Arc<splitter::Control>>>);
 
 #[derive(serde::Serialize)]
 struct FileInfo {
@@ -34,13 +34,6 @@ struct DestInfo {
     drive: Option<drives::Drive>,
 }
 
-#[derive(Clone, serde::Serialize)]
-struct Progress {
-    stage: splitter::Stage,
-    done: u64,
-    total: u64,
-    part: u32,
-}
 
 #[tauri::command]
 fn inspect_file(path: PathBuf) -> Result<FileInfo, String> {
@@ -94,23 +87,81 @@ fn dest_info(path: PathBuf) -> Result<DestInfo, String> {
     Ok(DestInfo { drive: drives::drive_of(&path), path })
 }
 
+/// Where unfinished splits are remembered (on the computer, never on the card).
+fn jobs_dir(app: &AppHandle) -> Option<PathBuf> {
+    app.path().app_data_dir().ok().map(|d| d.join("jobs"))
+}
+
+/// Is there already a copy of this file (finished or not) in that folder?
 #[tauri::command]
-fn start_split(app: AppHandle, job: State<Job>, src: PathBuf, dest: PathBuf, verify: bool) -> Result<(), String> {
+fn existing_split(app: AppHandle, src: PathBuf, dest: PathBuf, whole: bool) -> splitter::Existing {
+    splitter::existing(&src, &dest, jobs_dir(&app).as_deref(), whole)
+}
+
+/// An update's game on an nx2-flow card: nx2-flow pairs an update NSP only with its game's NSP
+/// beside it in `games/` (not with a NUP or an unpacked folder).
+#[derive(serde::Serialize, Default)]
+struct UpdateBase {
+    /// the game's NSP in nx2-flow/games (a file, or a split folder of one)
+    nsp: Option<String>,
+    /// the game is there, but not as an NSP (NUP, XCI, a game folder…)
+    other: Option<String>,
+}
+
+#[tauri::command]
+fn update_base(dest: PathBuf, base: String) -> UpdateBase {
+    let mut found = UpdateBase::default();
+    let Some(n) = covers::nx2flow_dir(&dest) else { return found };
+    let Ok(rd) = std::fs::read_dir(n.join("games")) else { return found };
+    for e in rd.flatten() {
+        let p = e.path();
+        let name = e.file_name().to_string_lossy().into_owned();
+        let Some(t) = game::identify(&p) else { continue };
+        if t.base != base || !matches!(t.kind, game::Kind::Base) {
+            continue;
+        }
+        let is_nsp = std::path::Path::new(&name)
+            .extension()
+            .is_some_and(|x| x.eq_ignore_ascii_case("nsp") || x.eq_ignore_ascii_case("nsz"));
+        if is_nsp && found.nsp.is_none() {
+            found.nsp = Some(name);
+        } else if !is_nsp && found.other.is_none() {
+            found.other = Some(name);
+        }
+    }
+    found
+}
+
+#[tauri::command]
+fn start_split(app: AppHandle, job: State<Job>, src: PathBuf, dest: PathBuf, verify: bool, whole: bool) -> Result<(), String> {
     let mut slot = job.0.lock().unwrap();
     if slot.is_some() {
         return Err("A split is already running.".into());
     }
-    let cancel = Arc::new(AtomicBool::new(false));
-    *slot = Some(cancel.clone());
+    let ctl = Arc::new(splitter::Control::default());
+    *slot = Some(ctl.clone());
     drop(slot);
 
     std::thread::spawn(move || {
+        let opts = if whole {
+            splitter::Options::whole(verify, jobs_dir(&app))
+        } else {
+            splitter::Options::new(verify, jobs_dir(&app))
+        };
         let mut last = Instant::now() - Duration::from_secs(1);
-        let result = splitter::split(&src, &dest, verify, &cancel, |stage, done, total, part| {
-            // ~12 updates a second is plenty for the bar
-            if last.elapsed() >= Duration::from_millis(80) || done == total {
-                last = Instant::now();
-                let _ = app.emit("split://progress", Progress { stage, done, total, part });
+        let result = splitter::split(&src, &dest, &opts, &ctl, |e| match e {
+            splitter::Event::Progress { done, total, part_done, part_len, .. } => {
+                // ~12 updates a second is plenty for the bar
+                if last.elapsed() >= Duration::from_millis(80) || done == total || part_done == part_len {
+                    last = Instant::now();
+                    let _ = app.emit("split://progress", e);
+                }
+            }
+            splitter::Event::Part { .. } => {
+                let _ = app.emit("split://part", e);
+            }
+            splitter::Event::Slow { .. } => {
+                let _ = app.emit("split://slow", e);
             }
         });
         let state: State<Job> = app.state();
@@ -120,7 +171,8 @@ fn start_split(app: AppHandle, job: State<Job>, src: PathBuf, dest: PathBuf, ver
                 let _ = app.emit("split://done", outcome);
             }
             Err(splitter::Failure::Cancelled) => {
-                let _ = app.emit("split://cancelled", ());
+                let left = splitter::existing(&src, &dest, None, whole);
+                let _ = app.emit("split://cancelled", left);
             }
             Err(splitter::Failure::Error(e)) => {
                 let _ = app.emit("split://error", e);
@@ -133,7 +185,15 @@ fn start_split(app: AppHandle, job: State<Job>, src: PathBuf, dest: PathBuf, ver
 #[tauri::command]
 fn cancel_split(job: State<Job>) {
     if let Some(c) = job.0.lock().unwrap().as_ref() {
-        c.store(true, Ordering::Relaxed);
+        c.cancel.store(true, Ordering::Relaxed);
+    }
+}
+
+/// Stop checking from now on; keep writing.
+#[tauri::command]
+fn skip_check(job: State<Job>) {
+    if let Some(c) = job.0.lock().unwrap().as_ref() {
+        c.skip_check.store(true, Ordering::Relaxed);
     }
 }
 
@@ -289,22 +349,24 @@ struct CoverTarget {
     nx2flow: Option<PathBuf>,
     /// a cover that's already there for this game
     existing: Option<PathBuf>,
+    /// where covers go: the card's nx2-flow folder, else the chosen folder itself (same
+    /// covers/ layout, to copy onto the card later)
+    root: PathBuf,
 }
 
 #[tauri::command]
 fn cover_target(dest: PathBuf, title_id: Option<String>) -> CoverTarget {
     let nx2flow = covers::nx2flow_dir(&dest);
-    let existing = match (&nx2flow, &title_id) {
-        (Some(n), Some(t)) => covers::existing(n, t),
-        _ => None,
-    };
-    CoverTarget { nx2flow, existing }
+    let root = nx2flow.clone().unwrap_or_else(|| dest.clone());
+    let existing = title_id.as_deref().and_then(|t| covers::existing(&root, t));
+    CoverTarget { nx2flow, existing, root }
 }
 
 #[tauri::command]
 async fn save_cover(app: AppHandle, dest: PathBuf, title_id: String, url: String, kind: String) -> Result<PathBuf, String> {
     tauri::async_runtime::spawn_blocking(move || {
-        let n = covers::nx2flow_dir(&dest).ok_or("There's no nx2-flow folder on that drive.")?;
+        // no nx2-flow here: same layout inside the chosen folder, to copy onto the card later
+        let n = covers::nx2flow_dir(&dest).unwrap_or(dest);
         let bytes = artwork::fetch(&cache_dir(&app)?, &url)?;
         let ext = artwork::ext(&bytes);
         if kind == "wrap" { covers::save_wrap(&n, &title_id, &bytes, ext) } else { covers::save_front(&n, &title_id, &bytes, ext) }
@@ -452,9 +514,9 @@ pub fn run() {
         .manage(Job::default())
         .manage(TitleDb::default())
         .invoke_handler(tauri::generate_handler![
-            inspect_file, list_drives, dest_info, start_split, cancel_split,
+            inspect_file, list_drives, dest_info, existing_split, start_split, cancel_split, skip_check,
             identify_game, titledb_info, refresh_titledb, cover_target, save_cover,
-            art_settings, save_art_settings, test_art, find_art, scan_card, lookup_title
+            art_settings, save_art_settings, test_art, find_art, scan_card, lookup_title, update_base
         ])
         .run(tauri::generate_context!())
         .expect("error while running Bunkatsu");

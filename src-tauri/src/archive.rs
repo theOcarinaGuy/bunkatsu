@@ -8,7 +8,7 @@ use std::path::Path;
 
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct ArchiveStatus {
-    /// `set`, `not_fat` (destination isn't a FAT volume) or `failed`.
+    /// `set`, `not_fat` (destination isn't a FAT volume), `failed`, or `not_needed` (a single file).
     pub state: &'static str,
     pub message: String,
 }
@@ -16,6 +16,10 @@ pub struct ArchiveStatus {
 impl ArchiveStatus {
     fn set() -> Self {
         Self { state: "set", message: "Archive bit set on the folder.".into() }
+    }
+    /// A single file (copied whole) needs no archive bit: only a folder of parts does.
+    pub fn not_needed() -> Self {
+        Self { state: "not_needed", message: "One file, not a folder of parts, so it needs no archive bit.".into() }
     }
     fn not_fat() -> Self {
         Self {

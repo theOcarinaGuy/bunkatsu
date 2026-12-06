@@ -28,7 +28,7 @@
 
   <!-- 1 · source -->
   <section class="step" id="stepSrc" aria-labelledby="h-src">
-    <div class="stephead"><span class="num">1</span><h2 id="h-src">File to split</h2></div>
+    <div class="stephead"><span class="num">1</span><h2 id="h-src">File to split or copy</h2></div>
 
     <div class="drop" id="drop">
       <svg class="ic big" aria-hidden="true"><use href="#i-file"/></svg>
@@ -116,7 +116,11 @@
       <div class="ptitle"><b id="pStage">Writing</b><span id="pPct">0%</span></div>
       <div class="bar-outer"><div class="bar-fill" id="pFill"></div></div>
       <p class="pstats" id="pStats">Starting…</p>
-      <button class="btn press" id="cancel"><svg class="ic"><use href="#i-x"/></svg><span>Cancel</span></button>
+      <p class="pnote" id="pNote" hidden></p>
+      <div class="actions">
+        <button class="btn press" id="cancel"><svg class="ic"><use href="#i-x"/></svg><span>Cancel</span></button>
+        <button class="btn press" id="skipCheck" hidden><svg class="ic"><use href="#i-clock"/></svg><span>Skip checks</span></button>
+      </div>
     </div>
 
     <div class="result" id="result" hidden>
@@ -198,7 +202,7 @@
       <label class="fld"><span>Developer password</span><input id="ss_devpassword" type="password" autocomplete="off"></label>
     </details>
   </section>
-  <p class="fine">Bunkatsu 0.3.0 · MIT licence · by TheOcarinaGuy</p>
+  <p class="fine">Bunkatsu 0.3.1 · MIT licence · by TheOcarinaGuy</p>
 </dialog>
 
 <script src="app.js"></script>

@@ -74,6 +74,7 @@ async function setFile(path) {
     state.file = info;
     if (info.dir) store.set("srcDir", info.dir);
     $("drop").hidden = true;
+    $("altPick").hidden = true;
     $("srcCard").hidden = false;
     $("srcName").textContent = info.name;
     $("srcFacts").innerHTML = `<span>${size(info.size)}</span>` +
@@ -86,7 +87,7 @@ async function setFile(path) {
       note.textContent = "This game is already split, so there's nothing to cut. You can still save its cover in step 3.";
     } else if (!info.needs_split) {
       note.hidden = false;
-      note.textContent = "This file is under 4 GB, so FAT32 takes it as it is: copy it straight to the card. You can still save its cover in step 3.";
+      note.textContent = "This file is under 4 GB, so it goes on the card as it is, in one piece. Bunkatsu copies it and checks the copy.";
     } else {
       note.hidden = true;
     }
@@ -217,7 +218,9 @@ function drawCover() {
   const boxEl = $("coverBox"), row = $("coverRow"), c = state.cover, g = state.game;
   $("stepCard").hidden = !c?.nx2flow;
   const canSave = () => !c?.existing && !$("addCover").disabled && $("addCover").checked && !!state.pick;
-  if (!c?.nx2flow || !g?.title || !state.file) { boxEl.hidden = true; $("saveOnly").hidden = true; return; }
+  if (!c?.root || !g?.title || !state.file) { boxEl.hidden = true; $("saveOnly").hidden = true; return; }
+  const onCard = !!c.nx2flow;
+  const where = onCard ? `covers/${g.title.base}` : `${lastSegment(c.root)}/covers/${g.title.base}`;
   boxEl.hidden = false;
   const add = $("addCover"), pick = $("artPick"), art = state.art;
   const opts = coverOptions();
@@ -229,7 +232,7 @@ function drawCover() {
   let note = "";
   if (c.existing) {
     add.checked = false; add.disabled = true;
-    $("coverTitle").textContent = "nx2-flow already has a cover for this game";
+    $("coverTitle").textContent = onCard ? "nx2-flow already has a cover for this game" : "There's already a cover for this game here";
     $("coverText").textContent = `${lastSegment(c.existing)} stays as it is.`;
   } else if (!opts.length && !art?.loading) {
     add.checked = false; add.disabled = true;
@@ -239,12 +242,13 @@ function drawCover() {
   } else {
     add.disabled = state.running;
     add.checked = store.get("cover") !== "0";
-    $("coverTitle").textContent = "Add its cover to nx2-flow";
+    $("coverTitle").textContent = onCard ? "Add its cover to nx2-flow" : "Save its cover here, for nx2-flow";
     if (state.pick == null || !opts.some((o) => o.url === state.pick)) state.pick = opts[0]?.url || null;
     const chosen = opts.find((o) => o.url === state.pick);
-    $("coverText").textContent = chosen
-      ? `Saves the ${chosen.source === "eshop" ? "eShop icon" : "box art from " + SOURCE[chosen.source]} as covers/${g.title.base}.jpg on the card.`
-      : "";
+    const what = chosen ? (chosen.source === "eshop" ? "eShop icon" : "box art from " + SOURCE[chosen.source]) : "";
+    $("coverText").textContent = !chosen ? ""
+      : onCard ? `Saves the ${what} as ${where} on the card.`
+      : `This folder isn't on a card with nx2-flow, so the ${what} is saved as ${where}. Copy that covers folder into /nx2-flow/ on the card later.`;
     pick.innerHTML = opts.map((o, i) => `
       <label class="art${o.source === "eshop" ? " square" : ""}" title="${esc(o.title)}">
         <input type="radio" name="art" value="${i}"${o.url === state.pick ? " checked" : ""}${state.running ? " disabled" : ""}>
@@ -264,7 +268,7 @@ function drawCover() {
   $("artNote").textContent = note;
   boxEl.classList.toggle("off", !add.checked && !add.disabled);
   $("saveOnly").hidden = state.running || !canSave() || !$("result").hidden;
-  $("saveOnly").querySelector("span").textContent = state.file.needs_split ? "Save cover only" : "Save cover";
+  $("saveOnly").querySelector("span").textContent = state.file.already_split ? "Save cover" : "Save cover only";
 }
 
 /** Save the chosen cover (and the full wrap, when there is one). Returns checklist lines. */
@@ -377,41 +381,108 @@ function problems() {
   const f = state.file, d = state.dest;
   if (!f) return { block: "Choose a file first." };
   if (f.already_split) return { block: "Already split. Nothing to cut." };
-  if (!f.needs_split) return { block: "This file doesn't need splitting." };
-  if (!d) return { block: "Choose where the parts go." };
+  const whole = !f.needs_split; // fits in one piece: copied as it is
+  if (!d) return { block: whole ? "Choose where it goes." : "Choose where the parts go." };
   const warns = [];
   const out = join(d.path, f.name);
+  const ex = state.existing?.key === f.path + "\n" + d.path ? state.existing : null;
+  if (ex?.exists && !ex.resumable)
+    return { block: "Pick a different folder.", warns: [["bad", `There's already something called “${f.name}” there that isn't a copy of this file. Move it away or pick another folder.`]] };
+  if (ex?.exists) {
+    const all = ex.complete === ex.parts;
+    warns.push(["", whole
+      ? (all ? `This file is already here. “Check it” reads it back and copies it again only if it doesn't match the original.`
+             : `An unfinished copy of this file is here. Bunkatsu copies it again, whole.`)
+      : all
+      ? `This file is already here, split. “Check it” reads every part back and rewrites any that don't match the original.`
+      : `An unfinished copy is already here: ${ex.complete} of ${ex.parts} parts${ex.checked ? `, ${ex.checked} of them already checked` : ""}. Bunkatsu checks what's there and writes only what's missing or wrong.`]);
+  }
   if (d.drive) {
-    if (d.drive.free < f.size)
+    if (!ex?.exists && d.drive.free < f.size)
       return { block: "Not enough space there.", warns: [["bad", `${d.drive.label} has ${size(d.drive.free)} free and this needs ${size(f.size)}. Free some space or pick another drive.`]] };
-    if (!d.drive.fat && !(state.cover?.nx2flow && d.drive.fs !== "exFAT"))
+    if (!whole && !d.drive.fat && !(state.cover?.nx2flow && d.drive.fs !== "exFAT"))
       warns.push(["", d.drive.fs === "exFAT"
         ? "This drive is exFAT. exFAT takes big files as they are, so splitting is only needed for FAT32. You can still split if you want."
         : `This drive is ${d.drive.fs}, not FAT32. The archive bit can only be set on FAT32, so after you copy the folder to the SD card, set it there (Hekate: Tools → Arch bit → Fix Archive bit).`]);
   }
   const n = state.cover?.nx2flow;
-  if (n && !normalise(d.path).startsWith(normalise(join(n, "games"))))
-    warns.push(["", "nx2-flow only looks for games in its games folder, so the parts won't show up on the shelf from here.", { label: "Save in nx2-flow/games", go: join(n, "games") }]);
+  const kind = state.game?.title?.kind;
+  if (n && kind === "dlc")
+    return { block: "nx2-flow can't use this DLC.", warns: [["bad",
+      "This is DLC on its own. nx2-flow only gives DLC to a game from inside a .nup file (started with the game loader), " +
+      "and a game started through LayeredFS gets no DLC at all, so this file would only show up as a broken game. " +
+      "To play with DLC, use a .nup dump that has it. (On a Switch 1 card for DBI or Tinfoil, DLC is fine.)"]] };
+  const games = n ? join(n, "games") : null;
+  if (n && !normalise(d.path).startsWith(normalise(games)))
+    warns.push(["", kind === "update"
+      ? "nx2-flow only finds an update in its games folder, beside its game's NSP."
+      : `nx2-flow only looks for games in its games folder, so ${whole ? "the file" : "the parts"} won't show up on the shelf from here.`,
+      { label: "Save in nx2-flow/games", go: games }]);
+  if (n && kind === "update") {
+    const ub = state.updBase?.key === d.path + "\n" + state.game.title.base ? state.updBase : null;
+    if (ub && !ub.nsp)
+      warns.push(["", ub.other
+        ? `nx2-flow lays an update only over its game's NSP. This game is on the card as “${ub.other}”, which isn't an NSP, so the update won't be used. A .nup usually has its update inside already.`
+        : "nx2-flow lays an update over its game's NSP when both are in its games folder. The game's NSP isn't there yet: put it there too, or the update shows up as an error on the shelf."]);
+    else if (ub?.nsp)
+      warns.push(["ok", `Goes with “${ub.nsp}”: nx2-flow lays it over the game when it unpacks it for LayeredFS.`]);
+  }
   if (f.dir && normalise(f.dir) === normalise(d.path))
-    return { block: "Pick a different folder.", warns: [["bad", "The parts folder would have the same name as the file, in the same place. Choose another folder, such as the SD card."]] };
-  return { block: null, warns, out };
+    return { block: "Pick a different folder.", warns: [["bad", whole
+      ? "That's the folder the file is already in. Choose another folder, such as the SD card."
+      : "The parts folder would have the same name as the file, in the same place. Choose another folder, such as the SD card."]] };
+  return { block: null, warns, out, ex, whole };
+}
+
+/** Ask once per file + folder pair whether a copy (finished or not) is already there. */
+async function checkExisting() {
+  const f = state.file, d = state.dest;
+  if (!f || f.already_split || !d) return;
+  const key = f.path + "\n" + d.path;
+  if (state.existing?.key === key) return;
+  try {
+    const ex = await invoke("existing_split", { src: f.path, dest: d.path, whole: !f.needs_split });
+    if (state.file?.path + "\n" + state.dest?.path !== key) return;
+    state.existing = { ...ex, key };
+    update();
+  } catch (e) { /* nothing to say: treat as a fresh split */ }
+}
+
+/** For an update on an nx2-flow card: is its game's NSP there to be laid over? */
+async function checkUpdateBase() {
+  const t = state.game?.title, d = state.dest;
+  if (t?.kind !== "update" || !d || !state.cover?.nx2flow) return;
+  const key = d.path + "\n" + t.base;
+  if (state.updBase?.key === key) return;
+  state.updBase = { key, pending: true };
+  try {
+    const r = await invoke("update_base", { dest: d.path, base: t.base });
+    if (state.updBase?.key !== key) return;
+    state.updBase = { ...r, key };
+    update();
+  } catch (e) { state.updBase = null; }
 }
 
 function update() {
   const p = problems();
-  $("stepSrc").classList.toggle("ready", !!state.file?.needs_split);
+  $("stepSrc").classList.toggle("ready", !!state.file && !state.file.already_split);
   $("stepDest").classList.toggle("ready", !!state.dest);
   $("destWarns").innerHTML = (p.warns || []).map(([k, m, act]) =>
-    `<p class="warn ${k}">${icon("alert")}<span>${esc(m)}` +
+    `<p class="warn ${k}">${icon(k === "ok" ? "check" : "alert")}<span>${esc(m)}` +
     (act ? `<br><button class="btn press small fix" data-go="${esc(act.go)}">${icon("folderopen")}<span>${esc(act.label)}</span></button>` : "") +
     `</span></p>`).join("");
   $("go").disabled = !!p.block || state.running;
+  const whole = !!state.file && !state.file.needs_split;
+  $("go").querySelector("span").textContent = !p.ex?.exists ? (whole ? "Copy it" : "Split it")
+    : p.ex.complete === p.ex.parts ? "Check it" : whole ? "Copy it" : "Carry on";
+  checkExisting();
+  checkUpdateBase();
   $("clear").hidden = (!state.file && !state.dest) || state.running;
   $("why").textContent = p.block || "Ready when you are.";
-  $("verifyRow").hidden = !!state.file && !state.file.needs_split;
-  if (state.file?.needs_split) {
+  $("verifyRow").hidden = !!state.file?.already_split;
+  if (state.file && !state.file.already_split) {
     $("plan").hidden = false;
-    $("planPath").textContent = p.out ? join(p.out, "") : state.file.name + sep();
+    $("planPath").textContent = whole ? (p.out || state.file.name) : p.out ? join(p.out, "") : state.file.name + sep();
     // keep the filled/checked tiles while a split runs or after it has finished
     if (!state.running && !state.outDir) renderParts();
   } else {
@@ -425,9 +496,20 @@ function renderParts() {
   const html = [];
   for (let i = 0; i < f.parts; i++) {
     const bytes = i < f.parts - 1 ? f.part_size : f.size - f.part_size * (f.parts - 1);
-    html.push(`<div class="part t${i % 8}" id="part${i}"><b>${String(i).padStart(2, "0")}</b><span>${size(bytes)}</span></div>`);
+    const label = f.needs_split ? String(i).padStart(2, "0") : "file";
+    html.push(`<div class="part t${i % 8}" id="part${i}"><b>${label}</b><span>${size(bytes)}</span></div>`);
   }
   box.innerHTML = html.join("");
+}
+
+/** One part's tile: fill = how much of the current step is done. */
+function paintPart(i, { fill, full, checked, redo } = {}) {
+  const el = $("part" + i);
+  if (!el) return;
+  if (fill !== undefined) el.style.setProperty("--fill", (fill * 100).toFixed(1) + "%");
+  if (full !== undefined) el.classList.toggle("full", full);
+  if (checked !== undefined) el.classList.toggle("checked", checked);
+  if (redo !== undefined) el.classList.toggle("redo", redo);
 }
 
 function paintParts(stage, done) {
@@ -455,6 +537,8 @@ async function go() {
   state.running = true;
   state.startedAt = state.lastT = performance.now();
   state.lastDone = 0; state.speed = 0; state.stage = "split";
+  $("pNote").hidden = true;
+  $("skipCheck").hidden = !$("verify").checked; $("skipCheck").disabled = false;
   resetResult();
   renderParts();
   state.running = true;
@@ -463,7 +547,7 @@ async function go() {
   $("progress").classList.remove("verify");
   setLocked(true);
   try {
-    await invoke("start_split", { src: state.file.path, dest: state.dest.path, verify: $("verify").checked });
+    await invoke("start_split", { src: state.file.path, dest: state.dest.path, verify: $("verify").checked, whole: !state.file.needs_split });
   } catch (e) {
     finish();
     toast(String(e), true);
@@ -476,24 +560,51 @@ function setLocked(on) {
   document.querySelectorAll(".drive").forEach((b) => (b.disabled = on));
 }
 
-function onProgress({ stage, done, total, part }) {
+function onProgress({ stage, done, total, part, part_done, part_len }) {
   const now = performance.now();
-  if (stage !== state.stage) { state.stage = stage; state.lastDone = 0; state.lastT = now; state.speed = 0; $("progress").classList.toggle("verify", stage === "verify"); }
+  if (stage !== state.stage) {
+    state.stage = stage; state.lastDone = done; state.lastT = now; state.speed = 0;
+    $("progress").classList.toggle("verify", stage === "verify");
+  }
   const dt = (now - state.lastT) / 1000;
   if (dt > 0.25) {
     const inst = (done - state.lastDone) / dt;
-    state.speed = state.speed ? state.speed * 0.7 + inst * 0.3 : inst;
+    // reading the original for parts already on the card is far faster than the card: don't count it
+    if (stage !== "source") state.speed = state.speed ? state.speed * 0.7 + inst * 0.3 : inst;
     state.lastDone = done; state.lastT = now;
   }
   const pct = total ? (done / total) * 100 : 0;
-  const parts = state.file.parts;
-  $("pStage").textContent = `${stage === "split" ? "Writing" : "Checking"} part ${part + 1} of ${parts}`;
+  if (!state.file.needs_split)
+    $("pStage").textContent = stage === "split" ? "Copying" : stage === "verify" ? "Checking the copy" : "Reading the original";
+  else {
+    const n = `part ${part + 1} of ${state.file.parts}`;
+    $("pStage").textContent = stage === "split" ? `Writing ${n}` : stage === "verify" ? `Checking ${n}` : `Reading the original for ${n}`;
+  }
   $("pPct").textContent = Math.floor(pct) + "%";
   $("pFill").style.width = pct.toFixed(2) + "%";
   const left = state.speed > 0 ? (total - done) / state.speed : NaN;
-  $("pStats").textContent = `${size(done)} of ${size(total)}` +
-    (state.speed > 0 ? ` · ${size(state.speed)}/s · ${duration(left)} left` : "");
-  paintParts(stage, done);
+  $("pStats").textContent = `${size(Math.min(done, total))} of ${size(total)} to do` +
+    (state.speed > 0 && stage !== "source" ? ` · ${size(state.speed)}/s · ${duration(left)} left` : "");
+  const frac = part_len ? part_done / part_len : 1;
+  if (stage === "split") paintPart(part, { fill: frac, full: frac >= 1 });
+  else if (stage === "verify") paintPart(part, { fill: 1, full: true });
+}
+
+function onPart({ part, status }) {
+  const name = String(part).padStart(2, "0");
+  if (status === "rewriting") {
+    paintPart(part, { fill: 0, full: false, checked: false, redo: true });
+    note(state.file.needs_split ? `Part ${name} came back different from the original, so it's being written again.`
+      : "The copy came back different from the original, so it's being written again.");
+  } else {
+    paintPart(part, { fill: 1, full: true, checked: status !== "written", redo: false });
+    if (status === "kept") $("part" + part)?.setAttribute("title", "Already on the card, and it matches");
+  }
+}
+
+function note(msg) {
+  $("pNote").textContent = msg;
+  $("pNote").hidden = false;
 }
 
 function finish() {
@@ -521,20 +632,29 @@ async function onDone(o) {
   const banner = $("result").querySelector(".banner");
   banner.classList.toggle("bad", !verifiedOk);
   banner.querySelector(".bico").innerHTML = icon(verifiedOk ? "check" : "alert");
-  $("rTitle").textContent = verifiedOk ? `Done. ${o.parts} parts written.` : "The parts don't match the original";
+  const whole = !state.file.needs_split;
+  $("rTitle").textContent = !verifiedOk ? (whole ? "The copy doesn't match the original" : "The parts don't match the original")
+    : whole ? (o.kept ? "Done. It was already there, and it matches." : "Done. Copied.") : `Done. ${o.parts} parts written.`;
   $("rSub").textContent = verifiedOk ? o.out_dir : "Something changed between writing and reading back. The card may be failing. Try again, or try another card.";
   const checks = [];
-  if (o.verified === true) checks.push(["ok", "check", "Every part read back and matches the original (SHA-256)."]);
-  if (o.verified === null) checks.push(["no", "clock", "Read-back check was off, so the parts weren't compared with the original."]);
+  if (o.verified === true) checks.push(["ok", "check", whole ? "The copy was read back from the card and matches the original (SHA-256)."
+    : "Every part was read back right after writing and matches the original (SHA-256)."]);
+  if (o.kept && !whole) checks.push(["ok", "check", `${o.kept} ${o.kept === 1 ? "part was" : "parts were"} already on the card and still good, so ${o.kept === 1 ? "it was" : "they were"} kept.`]);
+  if (o.rewritten.length) checks.push(["no", "alert", `Part ${o.rewritten.map((i) => String(i).padStart(2, "0")).join(", ")} came back different once and was written again. It matches now, but if this keeps happening, the reader or the card is unreliable.`]);
+  if (o.verified === null && o.check_stopped) checks.push(["no", "clock", "You skipped the checks part way. Every part was written; the later ones just weren't compared with the original."]);
+  else if (o.verified === null) checks.push(["no", "clock", whole ? "Read-back check was off, so the copy wasn't compared with the original."
+    : "Read-back check was off, so the parts weren't compared with the original."]);
   // nx2-flow reads split folders itself and doesn't use the archive bit
   const forNx2 = !!state.cover?.nx2flow;
-  if (o.archive.state === "set") checks.push(["ok", "check", o.archive.message]);
+  if (o.archive.state === "not_needed") { /* one file: nothing to say */ }
+  else if (o.archive.state === "set") checks.push(["ok", "check", o.archive.message]);
   else if (forNx2) checks.push(["ok", "check", "nx2-flow reads the parts as one game; it doesn't need the archive bit."]);
   else checks.push(["no", "alert", o.archive.message]);
   checks.push(...covers);
   $("rChecks").innerHTML = checks.map(([c, i, m]) => `<li class="${c}">${icon(i)}<span>${esc(m)}</span></li>`).join("");
   $("rSha").textContent = o.sha256;
   paintParts("verify", o.verified ? o.size : 0);
+  state.existing = null;
   refreshDrives(false);
   refreshCover();
 }
@@ -570,7 +690,15 @@ $("destWarns").addEventListener("click", (e) => {
   const b = e.target.closest("[data-go]");
   if (b && !state.running) setDest(b.dataset.go);
 });
-$("cancel").addEventListener("click", () => { $("pStage").textContent = "Stopping…"; invoke("cancel_split"); });
+$("cancel").addEventListener("click", () => {
+  $("pStage").textContent = "Stopping…";
+  invoke("cancel_split");
+});
+$("skipCheck").addEventListener("click", () => {
+  $("skipCheck").disabled = true;
+  note("Checks skipped: the rest is written without reading it back.");
+  invoke("skip_check");
+});
 $("reveal").addEventListener("click", () => state.outDir && T.opener.revealItemInDir(state.outDir).catch((e) => toast(String(e), true)));
 function forgetGame() {
   lookupToken++;
@@ -583,7 +711,7 @@ function forgetGame() {
 $("again").addEventListener("click", () => {
   state.file = null;
   forgetGame();
-  $("srcCard").hidden = true; $("drop").hidden = false; $("srcNote").hidden = true;
+  $("srcCard").hidden = true; $("drop").hidden = false; $("altPick").hidden = false; $("srcNote").hidden = true;
   resetResult(); update();
 });
 function clearAll() {
@@ -592,7 +720,7 @@ function clearAll() {
   state.dest = null;
   forgetGame();
   store.set("dest", "");
-  $("srcCard").hidden = true; $("drop").hidden = false; $("srcNote").hidden = true;
+  $("srcCard").hidden = true; $("drop").hidden = false; $("altPick").hidden = false; $("srcNote").hidden = true;
   resetDestCard();
   resetResult();
   renderDrives();
@@ -609,8 +737,16 @@ $("verify").addEventListener("change", (e) => store.set("verify", e.target.check
 
 listen("split://progress", (e) => onProgress(e.payload));
 listen("split://done", (e) => onDone(e.payload));
-listen("split://cancelled", () => { finish(); renderParts(); toast("Stopped. The half-written folder was removed."); });
-listen("split://error", (e) => { finish(); renderParts(); toast(String(e.payload), true); });
+listen("split://part", (e) => onPart(e.payload));
+listen("split://slow", (e) => note(`The card is being written at about ${e.payload.mbps} MB/s, which is slow. ` +
+  "With a microSD Express card that usually means the reader isn't an Express reader; a USB 3 card reader or an Express reader is many times faster."));
+listen("split://cancelled", (e) => {
+  const ex = e.payload;
+  state.existing = null; finish(); renderParts();
+  toast(ex?.complete ? `Stopped. The ${ex.complete} finished ${ex.complete === 1 ? "part is" : "parts are"} kept, so “Carry on” picks up from there. Delete the folder if you don't want it.`
+    : "Stopped. Nothing was left behind.");
+});
+listen("split://error", (e) => { state.existing = null; finish(); renderParts(); toast(String(e.payload), true); });
 
 // drag and drop, anywhere on the window
 T.webview.getCurrentWebview().onDragDropEvent((e) => {

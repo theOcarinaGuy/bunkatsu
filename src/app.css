@@ -62,6 +62,7 @@ body{overflow-x:hidden}
 .warns .warn{margin:0;max-width:none;font-size:.92rem}
 .warns .warn .ic{margin-top:.2rem}
 .warn.bad{background:var(--soy);color:#fff;border-color:var(--edge)}
+.warn.ok{background:var(--t5);color:#1b1a17}
 
 /* plan + parts */
 .plan{margin-bottom:1rem}
@@ -100,6 +101,8 @@ body{overflow-x:hidden}
 .bar-outer{height:1.4rem;margin:.6rem 0;border:var(--bw) solid var(--edge);border-radius:999px;background:var(--card);overflow:hidden}
 .bar-fill{height:100%;width:0;background:var(--accent);border-right:var(--bw) solid var(--edge);transition:width .12s linear}
 .progress.verify .bar-fill{background:var(--mint)}
+.pnote{margin:0 0 .8rem;padding:.55rem .7rem;border-radius:10px;border:2px solid var(--edge);background:var(--card);font-size:.88rem}
+.part.redo::before{background:var(--soft);opacity:.35}
 .pstats{margin:0 0 .8rem;font-size:.9rem;color:var(--soft);font-variant-numeric:tabular-nums}
 .result .banner{margin-top:0;max-width:none}
 .result .banner.bad{background:var(--soy);color:#fff}

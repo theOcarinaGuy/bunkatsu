@@ -18,10 +18,20 @@ Runs on Windows, macOS and Linux.
 - **The Switch split layout.** `Game.nsp` becomes a *folder* called `Game.nsp` holding parts
   `00`, `01`, `02`… of 4 GiB − 64 KiB (`0xFFFF0000` bytes) each. Atmosphère, DBI, Tinfoil and
   the other installers read that folder as the original file.
+- **Small files too.** A file under 4 GB goes on the card as it is, in one piece: *Copy it* copies
+  it with the same read-back check, and checks or repairs a copy that's already there.
 - **Archive bit set automatically** when the destination is a FAT32 drive, on all three systems.
-- **Verified.** It hashes the file with SHA-256 while it writes, then reads every part back from the
-  card and compares. On Linux it drops the parts from the cache first, so the check reads the card
-  itself and not memory.
+- **Checked part by part.** Each part is read back from the card right after it is written and
+  compared with that part of the original (SHA-256). A part that comes back different is written
+  again by itself, so a flaky reader costs one part, not the whole game. On Linux the check reads
+  the card itself, not memory. *Skip checks* stops checking without stopping the copy.
+- **Carries on after a failure.** If the reader drops out, the app is closed or the computer kills
+  it, the finished parts stay on the card. Run it again with the same file and card and it picks
+  up where it stopped. Its notes live on your computer, never on the card.
+- **Repairs a copy.** Point it at a card that already has this game split: it checks every part
+  and rewrites only the missing or damaged ones.
+- **Honest progress.** It writes to the card steadily instead of filling the computer's memory
+  first, so the bar shows the card's real speed, and it tells you when the card or reader is slow.
 - **Knows the game.** It reads the title ID from the file name or from inside the NSP, and shows the
   game's real name, icon and whether it's the base game, an update or DLC. Names and icons come from
   [titledb](https://github.com/blawar/titledb), the open game list Tinfoil uses. It is downloaded once
@@ -31,6 +41,11 @@ Runs on Windows, macOS and Linux.
   never replaces a cover that's already there. If you picked the card's root, it offers to save the
   parts in `nx2-flow/games`, the only place nx2-flow looks. nx2-flow reads the split folder as one
   game, and it doesn't need the archive bit.
+- **Updates and DLC on an nx2-flow card.** An update goes in `nx2-flow/games` beside its game's NSP,
+  which nx2-flow lays it over when it unpacks the game; Bunkatsu looks for that NSP on the card and
+  says when it's missing, or when the game is there as a NUP or a folder instead (nx2-flow then
+  won't use the update). A DLC file on its own is refused for an nx2-flow card: nx2-flow only gives
+  DLC to a game from inside a `.nup`. Other cards (DBI, Tinfoil…) take updates and DLC anywhere.
 - **Real box art (optional).** Add your own free key for any of these in *Settings → Box art*, and
   step 3 shows covers from each to choose from, with the eShop icon as the fallback:
   - **IGDB**: official covers. Create an app in the [Twitch developer console](https://dev.twitch.tv/console/apps)
@@ -45,8 +60,8 @@ Runs on Windows, macOS and Linux.
   that fits whole, and use *Save cover*. **Covers for the whole card** scans `nx2-flow/games`,
   recognises every game (including parts cut by other tools, and the folders nx2-flow makes), and
   saves the missing covers in one go. You can click a picture to see the other covers found.
-- **Safe.** It never overwrites anything, checks free space first, and removes a half-written
-  folder if you cancel or something fails.
+- **Safe.** It never touches anything that isn't a copy of the same file, checks free space first,
+  and removes a half-written part if you cancel (the finished ones are kept for next time).
 
 ## Download
 
@@ -68,8 +83,8 @@ The builds are not code-signed yet, so the first launch needs one extra click:
 
 ## Using it
 
-1. **File to split.** *Choose file…* or drop the file on the window. Files under 4 GB don't need
-   splitting, and Bunkatsu tells you so.
+1. **File to split or copy.** *Choose file…* or drop the file on the window. Files under 4 GB don't
+   need splitting: Bunkatsu copies them whole instead.
 2. **Save to.** Click your SD card under *Drives found*, or *Choose folder…* for a subfolder or any
    other place.
 3. **Split it.** Leave *Check every part after writing* on unless you are in a hurry.
