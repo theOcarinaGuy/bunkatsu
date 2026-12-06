@@ -47,14 +47,13 @@ fn free_space_at(dir: &std::path::Path) -> Option<u64> {
 }
 
 /// Whether a path is an archive Bunkatsu can open (RAR, ZIP, 7z, or one of their parts).
-#[tauri::command]
-fn is_archive(path: PathBuf) -> bool {
+fn is_archive_now(path: PathBuf) -> bool {
     path.is_file() && unpack::kind_of(&path).is_some()
 }
 
 #[tauri::command]
-async fn list_archive(path: PathBuf, password: Option<String>) -> ListResult {
-    tauri::async_runtime::spawn_blocking(move || match unpack::list(&path, password.as_deref()) {
+async fn list_archive(path: PathBuf, password: Option<String>, into: Option<PathBuf>) -> ListResult {
+    tauri::async_runtime::spawn_blocking(move || match unpack::list_into(&path, password.as_deref(), into.as_deref()) {
         Ok(info) => ListResult::Ok(ArchiveView { free: free_space_at(&info.out_dir), out_exists: info.out_dir.exists(), info }),
         Err(unpack::Failure::NeedPassword) => ListResult::NeedPassword,
         Err(unpack::Failure::BadPassword) => ListResult::BadPassword,
@@ -67,7 +66,12 @@ async fn list_archive(path: PathBuf, password: Option<String>) -> ListResult {
 /// Unpack an archive's game files beside it. Events: unpack://progress, unpack://done (the files),
 /// unpack://failed ({state: cancelled | need_password | bad_password | error, message}).
 #[tauri::command]
-fn start_unpack(app: AppHandle, job: State<Unpacking>, path: PathBuf, password: Option<String>) -> Result<(), String> {
+fn start_unpack(app: AppHandle, job: State<Unpacking>, path: PathBuf, password: Option<String>, into: Option<PathBuf>) -> Result<(), String> {
+    if let Some(i) = into.as_deref() {
+        if i.exists() && !i.is_dir() {
+            return Err("The place to unpack into isn't a folder.".into());
+        }
+    }
     let mut slot = job.0.lock().unwrap();
     if slot.is_some() {
         return Err("An archive is already being unpacked.".into());
@@ -76,12 +80,12 @@ fn start_unpack(app: AppHandle, job: State<Unpacking>, path: PathBuf, password: 
     *slot = Some(ctl.clone());
     drop(slot);
     std::thread::spawn(move || {
-        let result = unpack::list(&path, password.as_deref()).and_then(|info| {
+        let result = unpack::list_into(&path, password.as_deref(), into.as_deref()).and_then(|info| {
             if let Some(free) = free_space_at(&info.out_dir) {
                 // what's already there from an earlier run gets rewritten, so it doesn't count
                 if free < info.game_bytes + (64 << 20) {
                     return Err(unpack::Failure::Error(format!(
-                        "Not enough space to unpack it next to the archive: it needs {:.1} GB, there are {:.1} GB free.",
+                        "Not enough space to unpack it there: it needs {:.1} GB, there are {:.1} GB free.",
                         info.game_bytes as f64 / 1e9,
                         free as f64 / 1e9
                     )));
@@ -146,8 +150,7 @@ struct DestInfo {
 }
 
 
-#[tauri::command]
-fn inspect_file(path: PathBuf) -> Result<FileInfo, String> {
+fn inspect_file_now(path: PathBuf) -> Result<FileInfo, String> {
     let meta = std::fs::metadata(&path).map_err(|e| format!("Can't open that file: {e}"))?;
     if meta.is_dir() {
         if !game::is_split_folder(&path) {
@@ -185,13 +188,11 @@ fn inspect_file(path: PathBuf) -> Result<FileInfo, String> {
     })
 }
 
-#[tauri::command]
-fn list_drives() -> Vec<drives::Drive> {
+fn list_drives_now() -> Vec<drives::Drive> {
     drives::candidates()
 }
 
-#[tauri::command]
-fn dest_info(path: PathBuf) -> Result<DestInfo, String> {
+fn dest_info_now(path: PathBuf) -> Result<DestInfo, String> {
     if !path.is_dir() {
         return Err("That folder doesn't exist.".into());
     }
@@ -204,8 +205,7 @@ fn jobs_dir(app: &AppHandle) -> Option<PathBuf> {
 }
 
 /// Is there already a copy of this file (finished or not) in that folder?
-#[tauri::command]
-fn existing_split(app: AppHandle, src: PathBuf, dest: PathBuf, whole: bool) -> splitter::Existing {
+fn existing_split_now(app: AppHandle, src: PathBuf, dest: PathBuf, whole: bool) -> splitter::Existing {
     splitter::existing(&src, &dest, jobs_dir(&app).as_deref(), whole)
 }
 
@@ -219,8 +219,7 @@ struct UpdateBase {
     other: Option<String>,
 }
 
-#[tauri::command]
-fn update_base(dest: PathBuf, base: String) -> UpdateBase {
+fn update_base_now(dest: PathBuf, base: String) -> UpdateBase {
     let mut found = UpdateBase::default();
     let Some(n) = covers::nx2flow_dir(&dest) else { return found };
     let Ok(rd) = std::fs::read_dir(n.join("games")) else { return found };
@@ -465,8 +464,7 @@ struct CoverTarget {
     root: PathBuf,
 }
 
-#[tauri::command]
-fn cover_target(dest: PathBuf, title_id: Option<String>) -> CoverTarget {
+fn cover_target_now(dest: PathBuf, title_id: Option<String>) -> CoverTarget {
     let nx2flow = covers::nx2flow_dir(&dest);
     let root = nx2flow.clone().unwrap_or_else(|| dest.clone());
     let existing = title_id.as_deref().and_then(|t| covers::existing(&root, t));
@@ -486,8 +484,7 @@ async fn save_cover(app: AppHandle, dest: PathBuf, title_id: String, url: String
     .map_err(|e| e.to_string())?
 }
 
-#[tauri::command]
-fn scan_card(dest: PathBuf) -> Result<Vec<covers::CardGame>, String> {
+fn scan_card_now(dest: PathBuf) -> Result<Vec<covers::CardGame>, String> {
     let n = covers::nx2flow_dir(&dest).ok_or("There's no nx2-flow folder on that drive.")?;
     Ok(covers::scan(&n))
 }
@@ -615,6 +612,54 @@ async fn find_art(app: AppHandle, name: String) -> Result<ArtResults, String> {
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/* ---------- the commands that touch disks run off the main thread ----------
+   A sync Tauri command runs on the main thread, so a slow disk (a USB drive waking up, a network
+   mount that stalls) would freeze the whole window until it answered. */
+
+async fn off_main<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(f).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn is_archive(path: PathBuf) -> Result<bool, String> {
+    off_main(move || is_archive_now(path)).await
+}
+
+#[tauri::command]
+async fn inspect_file(path: PathBuf) -> Result<FileInfo, String> {
+    off_main(move || inspect_file_now(path)).await?
+}
+
+#[tauri::command]
+async fn list_drives() -> Result<Vec<drives::Drive>, String> {
+    off_main(list_drives_now).await
+}
+
+#[tauri::command]
+async fn dest_info(path: PathBuf) -> Result<DestInfo, String> {
+    off_main(move || dest_info_now(path)).await?
+}
+
+#[tauri::command]
+async fn existing_split(app: AppHandle, src: PathBuf, dest: PathBuf, whole: bool) -> Result<splitter::Existing, String> {
+    off_main(move || existing_split_now(app, src, dest, whole)).await
+}
+
+#[tauri::command]
+async fn update_base(dest: PathBuf, base: String) -> Result<UpdateBase, String> {
+    off_main(move || update_base_now(dest, base)).await
+}
+
+#[tauri::command]
+async fn cover_target(dest: PathBuf, title_id: Option<String>) -> Result<CoverTarget, String> {
+    off_main(move || cover_target_now(dest, title_id)).await
+}
+
+#[tauri::command]
+async fn scan_card(dest: PathBuf) -> Result<Vec<covers::CardGame>, String> {
+    off_main(move || scan_card_now(dest)).await?
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]

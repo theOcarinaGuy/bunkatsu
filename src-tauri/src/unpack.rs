@@ -178,24 +178,34 @@ fn parts_of(path: &Path, kind: Kind) -> (PathBuf, Vec<PathBuf>) {
     }
 }
 
-/// Where an archive's game files go: a folder beside it, named after it.
-fn out_dir_for(first: &Path) -> PathBuf {
+/// The archive's name without its extensions and part numbers: "Kirby.part01.rar" → "Kirby".
+fn archive_stem(first: &Path) -> String {
     let name = first.file_name().and_then(|n| n.to_str()).unwrap_or("archive");
-    let mut stem = name.to_string();
-    for cut in [".rar", ".RAR", ".zip", ".ZIP", ".7z", ".7Z", ".001"] {
-        if let Some(s) = stem.strip_suffix(cut) {
-            stem = s.to_string();
-        }
-    }
     if let Some((s, _, _)) = rar_part(name) {
-        stem = s.to_string();
+        return s.to_string();
     }
-    for cut in [".7z", ".zip"] {
+    let mut stem = name.to_string();
+    for cut in [".001", ".rar", ".RAR", ".zip", ".ZIP", ".7z", ".7Z"] {
         if let Some(s) = stem.strip_suffix(cut) {
             stem = s.to_string();
         }
     }
-    first.parent().unwrap_or(Path::new(".")).join(format!("{stem} (unpacked by Bunkatsu)"))
+    stem
+}
+
+/// Where an archive's game files go: a folder named after it, in `into` (the folder the user
+/// chose) or else next to the archive. A folder of that name that Bunkatsu didn't make is never
+/// written into: the next free "Name (2)", "Name (3)"… is used instead.
+fn out_dir_for(first: &Path, into: Option<&Path>) -> PathBuf {
+    let parent = into.map(Path::to_path_buf).unwrap_or_else(|| first.parent().unwrap_or(Path::new(".")).to_path_buf());
+    let stem = archive_stem(first);
+    let mut dir = parent.join(&stem);
+    let mut n = 2;
+    while dir.exists() && !dir.join(MARKER).is_file() {
+        dir = parent.join(format!("{stem} ({n})"));
+        n += 1;
+    }
+    dir
 }
 
 /// Pieces cut with a plain splitter (`.7z.001`, `.002`…) read as the one file they were.
@@ -253,7 +263,13 @@ impl Seek for Pieces {
 /* ---------- listing ---------- */
 
 /// What is in the archive. `password` only matters for archives whose list is locked too.
+#[cfg(test)]
 pub fn list(path: &Path, password: Option<&str>) -> Result<ArchiveInfo, Failure> {
+    list_into(path, password, None)
+}
+
+/// As [`list`], with the game files to be unpacked in a folder inside `into`.
+pub fn list_into(path: &Path, password: Option<&str>, into: Option<&Path>) -> Result<ArchiveInfo, Failure> {
     let kind = kind_of(path).ok_or_else(|| Failure::Error("That isn't a RAR, ZIP or 7z archive.".into()))?;
     let (first, all) = parts_of(path, kind);
     if !first.is_file() {
@@ -288,7 +304,7 @@ pub fn list(path: &Path, password: Option<&str>) -> Result<ArchiveInfo, Failure>
         }
     };
     let game_bytes = entries.iter().filter(|e| e.game).map(|e| e.size).sum();
-    Ok(ArchiveInfo { out_dir: out_dir_for(&first), path: first, kind, parts: all.len().max(1) as u32, entries, game_bytes })
+    Ok(ArchiveInfo { out_dir: out_dir_for(&first, into), path: first, kind, parts: all.len().max(1) as u32, entries, game_bytes })
 }
 
 /* ---------- unpacking ---------- */
@@ -791,11 +807,20 @@ mod tests {
         assert_eq!(kind_of(Path::new("/a/Game.nsp")), None);
         assert_eq!(kind_of(Path::new("/a/Game.nup.001")), None);
         assert_eq!(rar_part("G.part02.rar"), Some(("G", 2, 2)));
-        assert_eq!(
-            out_dir_for(Path::new("/dl/Kirby [0100].part01.rar")),
-            PathBuf::from("/dl/Kirby [0100] (unpacked by Bunkatsu)")
-        );
-        assert_eq!(out_dir_for(Path::new("/dl/Game.7z.001")), PathBuf::from("/dl/Game (unpacked by Bunkatsu)"));
+        assert_eq!(out_dir_for(Path::new("/nowhere/Kirby [0100].part01.rar"), None), PathBuf::from("/nowhere/Kirby [0100]"));
+        assert_eq!(out_dir_for(Path::new("/nowhere/Game.7z.001"), None), PathBuf::from("/nowhere/Game"));
+        assert_eq!(out_dir_for(Path::new("/nowhere/Game.zip"), Some(Path::new("/games"))), PathBuf::from("/games/Game"));
+    }
+
+    #[test]
+    fn never_writes_into_a_folder_it_did_not_make() {
+        let d = tempfile::tempdir().unwrap();
+        let arc = d.path().join("Game.rar");
+        fs::create_dir(d.path().join("Game")).unwrap(); // the user's own folder
+        assert_eq!(out_dir_for(&arc, None), d.path().join("Game (2)"));
+        fs::create_dir(d.path().join("Game (2)")).unwrap();
+        fs::write(d.path().join("Game (2)").join(MARKER), b"").unwrap(); // Bunkatsu's, from last time
+        assert_eq!(out_dir_for(&arc, None), d.path().join("Game (2)"));
     }
 
     #[test]

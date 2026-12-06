@@ -242,3 +242,8 @@ body{overflow-x:hidden}
 .arcpw{max-width:22rem;margin:0}
 .arc .goline{margin:0}
 .arc .warn{margin:0}
+.arcinto{display:flex;flex-wrap:wrap;align-items:center;gap:.4rem .7rem;font-size:.9rem}
+.arcinto .intolabel{font-weight:800}
+.arcinto .path{flex:1 1 12rem;overflow-wrap:anywhere}
+.arcinto .intobtns{display:flex;align-items:center;gap:.7rem}
+.arclist li .pill{margin-left:.4rem;font-size:.72rem}

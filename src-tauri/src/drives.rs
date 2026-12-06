@@ -1,7 +1,7 @@
 //! Finding SD cards / USB sticks to offer as destinations, and describing any chosen folder.
 
 use std::path::{Path, PathBuf};
-use sysinfo::Disks;
+use sysinfo::{DiskRefreshKind, Disks};
 
 #[derive(Debug, serde::Serialize)]
 pub struct Drive {
@@ -50,12 +50,32 @@ fn is_noise(mount: &Path) -> bool {
         .any(|p| m.starts_with(p))
 }
 
+/// Network and virtual filesystems: never a card, and asking them for their size can hang for as
+/// long as the network does (sshfs, SMB, NFS, gvfs, rclone…).
+fn is_remote_or_virtual(fs: &str) -> bool {
+    let f = fs.to_ascii_lowercase();
+    if let Some(kind) = f.strip_prefix("fuse.") {
+        // FUSE drivers for real disks are fine; everything else under FUSE is not a card
+        return !(kind.contains("exfat") || kind.contains("ntfs") || kind.contains("fat"));
+    }
+    matches!(
+        f.as_str(),
+        "cifs" | "smb3" | "smbfs" | "nfs" | "nfs4" | "afpfs" | "webdav" | "davfs" | "9p" | "sshfs" | "overlay" | "autofs" | "fusectl"
+    )
+}
+
 fn all() -> Vec<Drive> {
-    let disks = Disks::new_with_refreshed_list();
+    // list the mounts without touching them, then ask only the local ones for their size
+    let mut disks = Disks::new_with_refreshed_list_specifics(DiskRefreshKind::nothing());
+    for d in disks.list_mut() {
+        if !is_noise(d.mount_point()) && !is_remote_or_virtual(&d.file_system().to_string_lossy()) {
+            d.refresh_specifics(DiskRefreshKind::nothing().with_storage());
+        }
+    }
     disks
         .list()
         .iter()
-        .filter(|d| d.total_space() > 0 && !is_noise(d.mount_point()))
+        .filter(|d| d.total_space() > 0 && !is_noise(d.mount_point()) && !is_remote_or_virtual(&d.file_system().to_string_lossy()))
         .map(|d| {
             let fs = normalise_fs(&d.file_system().to_string_lossy());
             Drive {
@@ -90,4 +110,27 @@ pub fn drive_of(path: &Path) -> Option<Drive> {
         .into_iter()
         .filter(|d| p.starts_with(&d.mount))
         .max_by_key(|d| d.mount.as_os_str().len())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn leaves_network_mounts_alone() {
+        for fs in ["fuse.sshfs", "fuse.gvfsd-fuse", "fuse.rclone", "cifs", "nfs4", "smbfs"] {
+            assert!(is_remote_or_virtual(fs), "{fs}");
+        }
+        for fs in ["vfat", "exfat", "fuseblk", "fuse.exfat", "ntfs3", "ext4", "msdos", "apfs"] {
+            assert!(!is_remote_or_virtual(fs), "{fs}");
+        }
+    }
+
+    #[test]
+    fn lists_local_drives_quickly() {
+        let t = std::time::Instant::now();
+        let d = all();
+        println!("{} drives in {:?}: {:?}", d.len(), t.elapsed(), d.iter().map(|x| (&x.mount, &x.fs)).collect::<Vec<_>>());
+        assert!(d.iter().all(|x| !x.mount.starts_with("/mnt/library")));
+    }
 }

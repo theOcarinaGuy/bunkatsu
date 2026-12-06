@@ -150,7 +150,7 @@ function queueNote(q) {
 
 function renderQueue() {
   const q = state.queue, box = $("queue");
-  $("addLine").hidden = !state.file || state.file.already_split || state.running;
+  $("addLine").hidden = !((state.file && !state.file.already_split) || state.arc) || state.running;
   box.hidden = q.length < 2;
   if (box.hidden) return;
   const left = q.filter((x) => x.status !== "done").length;
@@ -202,7 +202,7 @@ async function nextArchive() {
 async function listArchive() {
   const a = state.arc;
   if (!a) return;
-  const r = await invoke("list_archive", { path: a.path, password: a.pw });
+  const r = await invoke("list_archive", { path: a.path, password: a.pw, into: store.get("arcInto") || null });
   if (state.arc !== a) return;
   a.info = null; a.error = null;
   if (r.state === "ok") {
@@ -230,22 +230,31 @@ function sameArchive(a, b) {
 function renderArchive() {
   const a = state.arc;
   if (!a) return;
+  $("addLine").hidden = state.running;
   const i = a.info;
   $("arcPwRow").hidden = !a.needPw;
+  const into = store.get("arcInto");
+  $("arcInto").textContent = into || (i ? i.out_dir.slice(0, -lastSegment(i.out_dir).length).replace(/[\\/]$/, "") : "") || "next to the archive";
+  $("arcIntoReset").hidden = !into;
+  $("arcIntoPick").disabled = state.unpacking;
+  $("arcKeepText").textContent = $("arcKeep").checked
+    ? `They stay in “${i ? lastSegment(i.out_dir) : "a folder named after the archive"}” there, so you can use them again.`
+    : "Otherwise Bunkatsu deletes them once they're safely on the card. The archive itself is never touched.";
   if (i) {
     const games = i.entries.filter((e) => e.game);
     $("arcName").textContent = lastSegment(i.path);
     $("arcFacts").innerHTML = [i.kind.toUpperCase() + (i.parts > 1 ? ` in ${i.parts} parts` : ""),
       `${games.length} game file${games.length === 1 ? "" : "s"}`, size(i.game_bytes)].map((t) => `<span>${esc(t)}</span>`).join("");
+    const kindOf = (n) => { const m = /\[(0[0-9a-f]{15})\]/i.exec(n); if (!m) return null; const end = m[1].slice(-3).toLowerCase(); return end === "000" ? "base" : end === "800" ? "update" : "dlc"; };
     $("arcList").innerHTML = i.entries.map((e) => e.game
-      ? `<li class="game"><span><b>${esc(e.name.split(/[\\/]/).pop())}</b></span><span class="sz">${size(e.size)}</span></li>`
+      ? `<li class="game"><span><b>${esc(e.name.split(/[\\/]/).pop())}</b>${kindOf(e.name) ? `<span class="pill kind ${kindOf(e.name)}">${KIND[kindOf(e.name)]}</span>` : ""}</span><span class="sz">${size(e.size)}</span></li>`
       : `<li class="rest"><span>${esc(e.name)}</span><span class="sz">stays in the archive</span></li>`).join("");
   }
   let warn = a.error, tone = "bad";
   if (!warn && i) {
     if (!i.game_bytes) warn = "There's no game file (.nsp, .xci, .nsz, .xcz, .nup) in this archive.";
-    else if (i.free != null && i.free < i.game_bytes) warn = `Not enough space to unpack it next to the archive: it needs ${size(i.game_bytes)}, there are ${size(i.free)} free.`;
-    else { tone = "ok"; warn = `Unpacks ${size(i.game_bytes)} into “${lastSegment(i.out_dir)}”, next to the archive${i.out_exists ? " (the folder from last time is used again)" : ""}. Then the files join the queue.`; }
+    else if (i.free != null && i.free < i.game_bytes) warn = `Not enough space to unpack it there: it needs ${size(i.game_bytes)}, there are ${size(i.free)} free.`;
+    else { tone = "ok"; warn = `Unpacks ${size(i.game_bytes)} into its own folder, “${lastSegment(i.out_dir)}”${i.out_exists ? " (the one from last time)" : ""}. Then the files join the queue.`; }
   }
   $("arcNote").hidden = !warn;
   $("arcNote").className = `warn ${tone}`;
@@ -267,7 +276,7 @@ async function unpackArchive() {
   $("arcProg").hidden = false; $("arcGo").disabled = true; $("arcDrop").disabled = true;
   $("arcFill").style.width = "0%"; $("arcPct").textContent = "0%"; $("arcStats").textContent = "Starting…";
   $("arcStage").textContent = "Unpacking";
-  try { await invoke("start_unpack", { path: a.info.path, password: a.pw }); }
+  try { await invoke("start_unpack", { path: a.info.path, password: a.pw, into: store.get("arcInto") || null }); }
   catch (e) { unpackEnded(); a.error = String(e); renderArchive(); }
 }
 
@@ -343,6 +352,8 @@ async function goAll() {
     if (state.stopQueue) break;
     if (q.status === "done") continue;
     await setFile(q.path, true);
+    await artSettled();
+    drawCover();
     await checkUpdateBase();
     const p = problems();
     if (p.block) { q.status = "skipped"; q.msg = p.block; bad++; renderQueue(); continue; }
@@ -442,7 +453,15 @@ async function identifyGame(path) {
 /** Look for box art once per game, as soon as it's known, wherever the parts will go. */
 function ensureArt() {
   const t = state.game?.title;
-  if (t && state.gameName && state.artFor !== t.base) findArt(t.base, state.gameName);
+  if (t && state.gameName && state.artFor !== t.base) state.artWait = findArt(t.base, state.gameName);
+}
+
+/** Wait for this file's box-art lookup (the queue must not start writing before the cover is picked). */
+async function artSettled(maxMs = 30000) {
+  const t0 = performance.now();
+  while (state.art?.loading && performance.now() - t0 < maxMs) {
+    await Promise.race([state.artWait, new Promise((r) => setTimeout(r, 250))]);
+  }
 }
 
 listen("titledb://progress", (e) => {
@@ -628,7 +647,15 @@ function renderDest() {
 function normalise(p) { return String(p).replace(/[\\/]+$/, "").toLowerCase(); }
 function lastSegment(p) { const s = String(p).replace(/[\\/]+$/, "").split(/[\\/]/); return s[s.length - 1] || p; }
 
+let drivesBusy = false;
 async function refreshDrives(announce) {
+  // a slow disk must not pile up a new look every 3 seconds behind the one still waiting
+  if (drivesBusy) return;
+  drivesBusy = true;
+  try { await refreshDrivesNow(announce); } finally { drivesBusy = false; }
+}
+
+async function refreshDrivesNow(announce) {
   const before = new Set(state.drives.map((d) => d.mount));
   try {
     state.drives = await invoke("list_drives");
@@ -924,7 +951,9 @@ async function onDone(o) {
   // save the cover before showing the result, so the checklist can say how it went
   const covers = [];
   const g = state.game, c = state.cover;
-  const wantCover = o.verified !== false && !$("coverBox").hidden && $("addCover").checked && !$("addCover").disabled && !c?.existing;
+  // the tick is what counts: the box is greyed out while writing, which isn't "no"
+  // (when there's no cover to add, drawCover unticks it as well as greying it out)
+  const wantCover = o.verified !== false && !$("coverBox").hidden && $("addCover").checked && !c?.existing && coverOptions().length > 0;
   if (wantCover && state.pick) {
     $("pStage").textContent = "Adding the cover…";
     covers.push(...(await saveCovers()));
@@ -981,6 +1010,15 @@ $("addMore").addEventListener("click", () => chooseFile(true));
 $("arcGo").addEventListener("click", unpackArchive);
 $("arcCancel").addEventListener("click", () => invoke("cancel_unpack"));
 $("arcPw").addEventListener("input", () => renderArchive());
+$("arcKeep").addEventListener("change", () => renderArchive());
+$("arcIntoPick").addEventListener("click", async () => {
+  const picked = await T.dialog.open({ title: "Unpack into which folder?", directory: true, multiple: false,
+    defaultPath: store.get("arcInto") || undefined });
+  if (!picked) return;
+  store.set("arcInto", Array.isArray(picked) ? picked[0] : picked);
+  listArchive();
+});
+$("arcIntoReset").addEventListener("click", () => { store.set("arcInto", ""); listArchive(); });
 $("arcPw").addEventListener("keydown", (e) => { if (e.key === "Enter" && !$("arcGo").disabled) unpackArchive(); });
 $("arcDrop").addEventListener("click", () => { if (state.unpacking) return; state.arc = null; $("arcBox").hidden = true; nextArchive(); });
 $("goAll").addEventListener("click", goAll);

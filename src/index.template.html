@@ -47,12 +47,20 @@
         <button class="btn press small" id="arcDrop"><svg class="ic"><use href="#i-x"/></svg><span>Leave it</span></button>
       </div>
       <ul class="arclist" id="arcList"></ul>
+      <div class="arcinto">
+        <span class="intolabel">Unpack into</span>
+        <span class="path" id="arcInto"></span>
+        <span class="intobtns">
+          <button class="btn press small" id="arcIntoPick"><svg class="ic"><use href="#i-folderopen"/></svg><span>Change…</span></button>
+          <button class="linkbtn" id="arcIntoReset" hidden>Next to the archive</button>
+        </span>
+      </div>
       <label class="fld arcpw" id="arcPwRow" hidden><span id="arcPwLabel">Password</span><input id="arcPw" type="password" autocomplete="off" spellcheck="false"></label>
       <p class="warn" id="arcNote" hidden></p>
       <label class="toggle small" id="arcKeepRow">
         <input type="checkbox" id="arcKeep">
         <span class="knob" aria-hidden="true"></span>
-        <span class="tlabel"><b>Keep the unpacked files</b><span>Otherwise Bunkatsu deletes them once they're safely on the card. The archive itself is never touched.</span></span>
+        <span class="tlabel"><b>Keep the unpacked files</b><span id="arcKeepText">Otherwise Bunkatsu deletes them once they're safely on the card. The archive itself is never touched.</span></span>
       </label>
       <div class="goline">
         <button class="btn primary press" id="arcGo"><svg class="ic"><use href="#i-inbox"/></svg><span>Unpack</span></button>
